@@ -78,30 +78,8 @@ jobs:
       - name: Type-check core (mypy)
         run: uvx mypy
 
-  harness:
-    name: harness (version bump, new comments)
-    runs-on: ubuntu-latest
-    env:
-      BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v6
-        with:
-          python-version: "3.14"
-
-      - name: __version__ changes only in a release commit
-        run: uv run --no-project python tools/harness_checks.py version --base "$BASE" --head "$HEAD_SHA"
-
-      - name: No new comment lines under ryos/
-        run: uv run --no-project python tools/harness_checks.py comments --base "$BASE" --head "$HEAD_SHA"
-
   devflow:
-    name: devflow (version bump, new comments)
+    name: devflow (version bump, new comments, AI attribution, knowledge docs)
     runs-on: ubuntu-latest
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -121,3 +99,12 @@ jobs:
 
       - name: No new comment lines in the listed folders
         run: uv run --no-project python tools/devflow_checks.py comments --base "$BASE" --head "$HEAD_SHA"
+
+      - name: No AI attribution where the project turned it off
+        run: uv run --no-project python tools/devflow_checks.py attribution --base "$BASE" --head "$HEAD_SHA"
+
+      - name: Every doc anchor names a file and a symbol in it
+        run: uv run --no-project python tools/devflow_checks.py anchors
+
+      - name: A change to a documented area updates its doc or says why not
+        run: uv run --no-project python tools/devflow_checks.py docs --base "$BASE" --head "$HEAD_SHA"

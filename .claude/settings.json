@@ -23,7 +23,7 @@
       "Bash(QT_QPA_PLATFORM=offscreen RYOS_NO_REGISTRY=1 uv run --no-project --with PySide6 python tests/*)",
       "Bash(uvx ruff *)",
       "Bash(uvx mypy *)",
-      "Bash(uv run --no-project python tools/harness_checks.py *)",
+      "Bash(uv run --no-project python tools/devflow_checks.py *)",
       "Bash(uv run python .claude/skills/run-ryos/driver.py*)",
       "Bash(uv run python .claude/skills/review-ryos-ui/scripts/audit.py*)",
       "Bash(uv run python .claude/skills/ryos-tutorial-generator/scripts/capture.py*)",
@@ -171,17 +171,10 @@
           }
         ]
       }
-    ],
-    "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "uv run --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\"",
-            "timeout": 20
-          }
-        ]
-      }
     ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": ""
   }
 }

@@ -4,6 +4,7 @@
   "main_branch": "main",
   "status_file": "docs/STATUS.md",
   "plans_dir": "docs/plans",
+  "attribution": "none",
   "guard": {
     "real_data": ["%APPDATA%/RYOS", "%LOCALAPPDATA%/RYOS"],
     "secret_dirs": ["~/ryos-keys"],
@@ -20,7 +21,7 @@
     "app": {
       "commands": ["ryos", "ryos-cli"],
       "modules": ["ryos"],
-      "harmless": [["--version"], ["-v"], ["--help"], ["-h"]],
+      "harmless": [["--version"], ["-v"], ["--help"], ["-h"], ["verify", "*"]],
       "isolate_env": ["APPDATA", "LOCALAPPDATA"],
       "data_folder": "RYOS"
     },
@@ -36,6 +37,19 @@
       {"path": "ryos/__init__.py", "pattern": "^__version__ = \"([^\"]+)\""},
       {"path": "setup_cxfreeze.py", "pattern": "version=\"([^\"]+)\"", "numbers_only": true}
     ],
-    "no_new_python_comments": ["ryos/"]
+    "no_new_python_comments": ["ryos/"],
+    "docs_routing": "CLAUDE.md"
+  },
+  "models": {
+    "orchestrator": "default",
+    "locator": "default",
+    "designer": "default",
+    "designer.diagnosis": "default",
+    "implementer": "default",
+    "implementer.escalate": "default",
+    "reviewer": "default",
+    "planner": "default",
+    "tester": "default",
+    "manage-project.readers": "default"
   }
 }

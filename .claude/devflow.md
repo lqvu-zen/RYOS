@@ -26,6 +26,8 @@ The devflow skills and agents read this file for everything specific to this pro
 | Tests | `tests/` (unit: `test_*.py`; smokes: `qt_smoke.py`, `launch_smoke.py`, `session_smoke.py`, `real_data_smoke.py`; gate: `release_check.py`) |
 | Behaviour map | `docs/BEHAVIOUR.md` |
 | Version | `ryos/__init__.py` (`__version__`), `setup_cxfreeze.py` (`version=`) |
+| Area docs (read first: the routing table in `CLAUDE.md`, "When to read an area's doc first") | `docs/architecture/` |
+| Seeing the window, UI review, tutorial screenshots | `.claude/skills/run-ryos/`, `.claude/skills/review-ryos-ui/`, `.claude/skills/ryos-tutorial-generator/` (RYOS's own; no devflow equivalent) |
 
 ## Architecture rules
 
@@ -40,6 +42,7 @@ The devflow skills and agents read this file for everything specific to this pro
 - **Don't touch the version.** `__version__` changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit made by the `release` skill, never per change, never `-dev`. The maintainer chooses the number.
 - **No code comments** in new or changed code (`CLAUDE.md`, Code Style). Names, structure and tests carry the intent; why-it-exists notes belong in `docs/` and the commit message. CI fails any new comment line under `ryos/`.
 - **Every escaped bug adds its check.** One line in `docs/BEHAVIOUR.md` § Escapes: "#NN (vX.Y.Z): should have been caught by <check>; added <test / map entry / release_check case>".
+- **Commits go straight to `main` and are pushed.** After each gated commit (reviewer's `READY TO COMMIT`, the maintainer's yes), push to `origin/main`. There is no `develop` branch, so `/devflow:run-plan` does not run here; continue the plan one step per tab with `/devflow:next-step`. Never force-push; never create tags or releases without the maintainer. Settles `.claude/devflow.md` Standing rules: "Push to `origin/main` after each gated commit; never force-push, and never create tags or releases without the maintainer."
 
 ## Verify
 
@@ -56,13 +59,13 @@ Also, for changes that reach start-up, runs or the window (not re-run now): `uv 
 
 ## Edit bounds
 
-- **The implementer may edit:** `ryos/`, `tests/`, `docs/BEHAVIOUR.md`, `docs/ARCHITECTURE.md`.
+- **The implementer may edit:** `ryos/`, `tests/`, `docs/BEHAVIOUR.md`, `docs/ARCHITECTURE.md`, `docs/architecture/`.
 - **Only when the plan names them:** `pyproject.toml`, `uv.lock`, `setup_cxfreeze.py`, `build_release.py`, `tests/release_check.py`, `tests/fixtures/db/`, `.github/workflows/`, `tools/`, `.claude/`.
 - **Never staged:** `dist/`, `build/`, `.claude/worktrees/`, `.claude/discarded/`, `.claude/settings.local.json`, `__pycache__`, local databases, anything named `*.pem`, `*.key`, `*.p8`.
 
 ## Escalate
 
-The implementer runs on Opus at medium effort for: database schema, migrations and the schema-version guard; packaging and freezing (`setup_cxfreeze.py`, cx_Freeze missing modules, `build_release.py`); the self-update swap and signature code; threading and the output queue.
+The implementer runs on the board's `implementer.escalate` model, Opus at medium effort by default, for: database schema, migrations and the schema-version guard; packaging and freezing (`setup_cxfreeze.py`, cx_Freeze missing modules, `build_release.py`); the self-update swap and signature code; threading and the output queue. A plan step's `**Model:**` line overrides this for that step.
 
 ## See it working
 
@@ -83,7 +86,7 @@ The implementer runs on Opus at medium effort for: database schema, migrations a
 - **Version files:** `ryos/__init__.py` (`__version__ = "X.Y.Z-rcN"`); `setup_cxfreeze.py` (`version=`, numbers only: `X.Y.Z`).
 - **Build:** `uv run --python 3.14 --extra mcp --with cx_Freeze python build_release.py`; it ends with `build_release done`.
 - **Gate:** `uv run --python 3.14 python tests/release_check.py` on throwaway data; it ends with `RELEASE CHECK PASSED`.
-- **Stamp:** `dist/release_check.passed`, written by **Gate** and read by the guard.
+- **Stamp:** `dist/release_check.passed`, written by **Gate** and read by the guard. RYOS's own `.claude/hooks/guard.py` also runs and binds the stamp to `SHA256SUMS.txt.sig` as well (UP-35), until devflow's `release_stamp.binds` can name both files.
   - Format: a JSON object with `head` (the full SHA of HEAD), `sha256sums` (the SHA-256 hex of `dist/SHA256SUMS.txt`) and `passed` (the case count, above 0). Extra fields are allowed and ignored.
   - **Gate** writes it only when every case passes and neither HEAD nor the bound file changed during the run. It deletes any old stamp when a run starts, and **Build** deletes it too.
   - With a stamp configured the guard refuses `gh release create`, `upload`, a publishing `edit` and `gh api` writes to releases unless the stamp names the current HEAD and the bound file's current hash.
@@ -94,14 +97,50 @@ The implementer runs on Opus at medium effort for: database schema, migrations a
 
 ### Lineup
 
-| Artifact | Must contain | Must not contain |
-|---|---|---|
-| `RYOS-windows.zip` | `RYOS.exe`, `ryos-cli.exe`, no MCP server | the MCP SDK, caches, `__pycache__`, local databases |
-| `RYOS-windows-ai.zip` | the above plus the MCP server inside `ryos-cli.exe` | caches, `__pycache__`, local databases |
-| `RYOS-agent.zip` | `ryos-cli.exe` with MCP | Qt, a window, `RYOS.exe` |
-| `RYOS-portable.zip` | exactly the tracked source, runs with uv via `run.bat` | `__pycache__`, `_build_info.py`, untracked files |
+Update this table whenever the downloads change, together with `problems_in()` and `release_key_problems()` in `build_release.py`.
 
-(Taken from the existing `release-ryos` skill's lineup; the full table there is the source until that skill is retired.)
+| Artifact | Variant | Must contain | Must not contain |
+|---|---|---|---|
+| `RYOS-windows.zip` | `windows` | `RYOS.exe`, `ryos-cli.exe` | the `mcp` package (`lib/mcp/`) |
+| `RYOS-windows-ai.zip` | `windows-ai` | `RYOS.exe`, `ryos-cli.exe`, the `mcp` package (`lib/mcp/`) | — |
+| `RYOS-agent.zip` | `agent` | `ryos-cli.exe`, the `mcp` package (`lib/mcp/`) | `RYOS.exe`, `qtui`, Qt / PySide6 / shiboken6 |
+| `RYOS-portable.zip` | source | the tracked source, `ryos/__init__.py`, `run.bat`, `install_uv.bat` | `__pycache__`, `_build_info.py`, untracked files |
+| all frozen | | `lib/ryos/_build_info.pyc` carrying `RELEASE_PUBLIC_KEY` | `TEST_UPDATES` in `lib/ryos/_build_info.pyc` |
+| all | | | `scripts.db`, a settings file, `__pycache__` in the source |
+
+`SHA256SUMS.txt` lists exactly these four zips, and `SHA256SUMS.txt.sig` sits beside it. The lineup must also show:
+
+- **Both exes carry the publisher.** `RYOS.exe` and `ryos-cli.exe` (only the latter in the agent build) show company `Zenitus (Lê Quang Vũ)` and copyright `© 2026 Lê Quang Vũ (Zenitus)` in Properties -> Details (`(Get-Item <exe>).VersionInfo`); from `buildinfo.COMPANY`, `COPYRIGHT`.
+- **The signature checks with each build's own tool.** For `windows`, `windows-ai` and `agent`, `ryos-cli.exe verify <its zip>` from that build's folder, with `SHA256SUMS.txt` and `.sig` beside the zip, exits 0 and names the version being released.
+- **Each build's `--version` names HEAD's short commit with no `-dirty`**, and HEAD is the commit to be tagged (`release_check`'s `build_commit` case).
+
+### Notes text
+
+Every release's notes end with these sections, after the approved "what changed":
+
+```
+## Which download?
+- **RYOS-windows.zip** — the app: extract and run `RYOS.exe`. `ryos-cli.exe` beside it is the command line. No AI agents.
+- **RYOS-windows-ai.zip** — the app with AI agents: the same, and `ryos-cli.exe mcp` lets Claude run the scripts you tick **Available to agents**.
+- **RYOS-agent.zip** — RYOS Agent: just `ryos-cli.exe`, for letting Claude run an allow-list of your scripts without the app. See the guide's RYOS Agent page.
+- **RYOS-portable.zip** — run from source: extract and double-click `run.bat` (needs uv; run `install_uv.bat` first if needed).
+- **SHA256SUMS.txt** — checksums of the four zips.
+- **SHA256SUMS.txt.sig** — the signature of `SHA256SUMS.txt`: RYOS checks it before it installs an update, and `ryos-cli verify` checks a zip you downloaded by hand.
+
+All four keep your data in the same place, so you can move between them; each one's update notice names its own zip.
+
+## Updating
+Coming from 2.3.x or earlier? Download this release by hand once (your data stays in %APPDATA%\RYOS); from then on RYOS updates itself (Restart to update in the window, `ryos-cli update` for RYOS Agent).
+
+## Check your download
+1. Download only from https://github.com/lqvu-zen/RYOS/releases.
+2. In PowerShell: `Get-FileHash .\RYOS-windows-ai.zip -Algorithm SHA256` (or the zip you downloaded). The hash must match that zip's line in `SHA256SUMS.txt` (letter case does not matter).
+3. Keep `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` beside the zip and run `ryos-cli.exe verify .\RYOS-windows-ai.zip` from an RYOS you already trust: it must exit 0.
+4. Right-click `RYOS.exe` (or `ryos-cli.exe`) -> Properties -> Details: the company is **Zenitus (Lê Quang Vũ)**.
+5. SmartScreen's "Unknown publisher" is expected: RYOS is not code-signed. Choose **More info -> Run anyway** only for a download that passed the check.
+```
+
+Publish with `gh release create vX.Y.Z <the six artifacts> -R lqvu-zen/RYOS --target <full sha of HEAD> --title "vX.Y.Z" --notes-file <notes.md>` (`--prerelease` for a candidate, `--latest` for a release).
 
 ### Checklist
 
@@ -111,6 +150,7 @@ The implementer runs on Opus at medium effort for: database schema, migrations a
 - [ ] The real data looks right after the upgrade (scripts, groups, pipelines, schedules, history).
 - [ ] A fresh download from the candidate's release page installs and starts; SmartScreen's flow; the hash matches `SHA256SUMS.txt`.
 - [ ] Properties -> Details on `RYOS.exe` and `ryos-cli.exe` shows the publisher.
+- [ ] The docs audit (`docs/PROMPTS.md`, Upkeep) ran since the last release, including the anchor check over `docs/architecture/`.
 
 ## Try it
 
@@ -123,8 +163,7 @@ The implementer runs on Opus at medium effort for: database schema, migrations a
 
 - Few release plans: the current one and the next at most.
 - The version number is the maintainer's: always ask, even if one was proposed earlier.
-- Every release goes through a release candidate; between a candidate and its promotion only `docs/`-only commits land on `main`.
+- Every release goes through a release candidate. Until 2.4.0 ships, through RYOS's own `release-ryos` skill (with `ryos-tester` and `ryos-reviewer`); after that those retire and `devflow-release` takes over, or by hand as **Release** says. Between a candidate and its promotion only `docs/`-only commits land on `main`.
 - Every escaped bug adds its check.
-- Push to `origin/main` after each gated commit; never force-push, and never create tags or releases without the maintainer.
 - Clear `dist/` after every release.
-- A session that breaks a process rule adds the rule or hook case that would have stopped it (`docs/BEHAVIOUR.md` § Harness escapes).
+- A session that breaks a process rule adds the rule or guard case that would have stopped it (`docs/BEHAVIOUR.md` § Harness escapes): a `.claude/devflow.json` entry, a `.claude/settings.json` rule, or a fix to devflow's guard in `D:\Projects\devflow`.

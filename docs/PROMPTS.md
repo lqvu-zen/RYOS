@@ -6,7 +6,7 @@ Paste-ready prompts for running RYOS with the Claude team. Replace anything in `
 
 | Tab | Model and effort | For |
 |---|---|---|
-| Secretary | Sonnet 5.5, Medium | `/ryos-secretary`: status, issues, decisions, plan steps |
+| Secretary | Sonnet 5.5, Medium | `/devflow:manage-project`: status, issues, decisions, plan steps |
 | Coding | Sonnet 5.5, Medium (High for the release test phase and releases) | one plan step per fresh tab |
 | Planning | Opus 5.5, High | a whole release plan, a big design question |
 
@@ -16,9 +16,9 @@ Open a new tab with `Ctrl+Shift+Esc`. Switch the model by clicking its name unde
 
 ## 1. Starting a session
 
-**Secretary, in Claude Code (once the skill is installed):**
+**Secretary, in Claude Code (once the plugin is installed):**
 ```
-/ryos-secretary
+/devflow:manage-project
 ```
 
 **Secretary, in claude.ai or a Claude Code tab without the skill:**
@@ -84,7 +84,7 @@ Decision: {decision}. Log it, update the plans it affects, and give me the
 prompt for the coding session.
 ```
 
-**Turn the 2.4 brief into a plan** (planning tab on Opus High, or the secretary calling `ryos-planner`):
+**Turn the 2.4 brief into a plan** (planning tab on Opus High, or the secretary calling `devflow:planner`):
 ```
 Turn docs/plans/release-2.4.0-brief.md into docs/plans/release-2.4.0.md, in
 the format of docs/archive/release-2.3.1.md. Check every step against the code and
@@ -106,14 +106,14 @@ goes in.
 
 **A feature that isn't in a plan yet (small):**
 ```
-/add-ryos-feature {what the user should be able to do}. Read the relevant
+/devflow:add-feature {what the user should be able to do}. Read the relevant
 docs/BEHAVIOUR.md entries first and check every surface they list. Add or
 update the map entry with its test.
 ```
 
 **A bug report:**
 ```
-/fix-ryos-bug GitHub issue #{N}: {one-line summary}. Reproduce it first.
+/devflow:fix-bug GitHub issue #{N}: {one-line summary}. Reproduce it first.
 Check every surface the docs/BEHAVIOUR.md entries list, add the regression
 test and the map entry, and reference #{N} in the commit.
 ```
@@ -126,7 +126,7 @@ security}: escalate the implementer to Opus at medium effort.
 
 **An independent review of work that already landed:**
 ```
-Use ryos-reviewer in diff mode to review {commit range, e.g. v2.3.0..HEAD}
+Use devflow:reviewer in diff mode to review {commit range, e.g. v2.3.0..HEAD}
 against docs/plans/release-{X.Y.Z}.md and docs/BEHAVIOUR.md. Report
 blockers only; fix nothing.
 ```
