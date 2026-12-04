@@ -32,6 +32,10 @@ for anything newer, and tell me where we are.
 
 **Coding: continue the plan** (one fresh tab per step):
 ```
+/devflow:next-step
+```
+or, the long form:
+```
 Read docs/STATUS.md to find the current plan, then continue with its next open step in Order that is not already in progress. Claim it first, and update the Status table when it's done.
 ```
 

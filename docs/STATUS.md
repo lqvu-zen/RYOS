@@ -1,21 +1,21 @@
 # RYOS: project status
 
-Kept by the secretary (`/ryos-secretary` in Claude Code, or a claude.ai session attached to the RYOS project). **This file is the master;** the claude.ai project copy was retired on 2026-10-19. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-11-05 20:05 (UTC+7).
+Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretary` retired in `08a42a6`). **This file is the master;** the claude.ai project copy was retired on 2026-10-19. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-04 23:00 (UTC+7).
 
 ## Roles
 
 - **Vũ ("Zenitus", maintainer):** decides, merges, picks version numbers, uses each release candidate, runs the manual checks, reviews the behaviour map.
 - **Planner:** an Opus session in Claude Code at high effort, for planning only, e.g. turning `docs/plans/release-2.4.0-brief.md` into a plan.
-- **Coding sessions:** Claude Code in VS Code running `add-ryos-feature` / `fix-ryos-bug` / `release-ryos` with the `ryos-*` agents (locator, designer, implementer, reviewer, and `ryos-tester` from 2.3.1 step 15).
+- **Coding sessions:** Claude Code in VS Code running `/devflow:next-step`, `/devflow:add-feature` / `/devflow:fix-bug` with the `devflow:*` agents, and `release-ryos` with `ryos-tester` and `ryos-reviewer` until 2.4.0 ships (`08a42a6`).
 - **Secretary:** keeps this status, the decision log and the open items; checks GitHub issues and the repo; writes plan steps when Vũ decides something. Never writes code; commits only its own doc files and never pushes.
 
 ## Working practices
 
-- **Coding sessions:** one fresh conversation per plan step (`Ctrl+Shift+Esc`, *Open in New Tab*), on **Sonnet 5.5, Medium**; **High** for the release test phase and the release. Planning sessions run on **Opus 5.5, High**. The agents' models come from `.claude/agents/`, whatever the main thread uses. The prompt to continue, which names no plan file:
+- **Coding sessions:** one fresh conversation per plan step (`Ctrl+Shift+Esc`, *Open in New Tab*), on **Sonnet 5.5, Medium**; **High** for the release test phase and the release. Planning sessions run on **Opus 5.5, High**. The agents' models come from the devflow model board (`.claude/devflow.json`), whatever the main thread uses. The prompt to continue, which names no plan file: `/devflow:next-step`, or the long form:
   > Read docs/STATUS.md to find the current plan, then continue with its next open step in Order that is not already in progress. Claim it first, and update the Status table when it's done.
 
   A second tab beside another uses the "second tab" prompt in `docs/PROMPTS.md`, which names its step.
-- **The secretary:** run `/ryos-secretary` at the start of each working day, so this file catches up with the plans' Status tables and the git log (decided 2026-10-19). Start a fresh secretary conversation when the current one gets long, or after a release.
+- **The secretary:** run `/devflow:manage-project` at the start of each working day, so this file catches up with the plans' Status tables and the git log (decided 2026-10-19). Start a fresh secretary conversation when the current one gets long, or after a release.
 - **Paste-ready prompts** for every kind of session are in `docs/PROMPTS.md`.
 - **Secretary edits to repo files** (`docs/plans/*.md`, `docs/STATUS.md`) may arrive uncommitted. Coding sessions commit them with their next change and never revert them. One edit was reverted on 10-13; step 31 makes that a `deny` rule.
 
@@ -24,9 +24,9 @@ Kept by the secretary (`/ryos-secretary` in Claude Code, or a claude.ai session 
 | Release | What | Plan |
 |---|---|---|
 | **2.3.1** (✅ published 2026-10-14) | #26, #27, #29, #30, #31 fixes; behaviour map; publisher details; expose a group; Suggest a feature; release test phase | `docs/archive/release-2.3.1.md` |
-| **2.4** (in progress, 21 of 41 steps done) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
+| **2.4** (in progress, 25 of 44 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
 
-## Where we are (2026-11-05)
+## Where we are (2026-12-04)
 
 - **v2.3.1** is the latest release (2026-10-14). **v2.4.0-rc1** is published as a pre-release (2026-10-21 20:38, commit `6b9d12e`): the four zips, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`, so the first signed release.
 - **`main` = `origin/main` at `6b9d12e`** ("Release candidate 2.4.0-rc1", 2026-10-21 20:14), CI green. Up to `afa32f5` (2026-10-19 21:33), Since `2088a68`:
@@ -67,7 +67,14 @@ Kept by the secretary (`/ryos-secretary` in Claude Code, or a claude.ai session 
 - **CI went red on `73a61e1`** (qt-smoke); step 16 was claimed and released unstarted (`f8af45e`, `b6fe5d1`). `bb1c11b` fixes it in `tests/qt_smoke.py` (the Quick Run cap check scanned its own `qr.db` on ubuntu; the chatty-pipeline turn limit raised to 1 s). **CI on `bb1c11b` still running** at 20:05; not proven green yet.
 - `dcd5309` **step 12: Vũ's checklist all ticked** (11-05, on Vũ's word). Every item of the rc1 checklist is done; the row isn't marked done yet.
 - **New issue #36** (Vũ, rc1, compact): Close all deletes the output of running runs. Proposed as a fix-bug step (see Open GitHub issues).
-- **Next:** CI green on `bb1c11b`; then the three found bugs (#36, TW-13, SM-13) if Vũ puts them in 2.4; step 16 (B lane) once CI is green; step 40 part 2 approved (11-05); step 33 answered (B and C in parallel), the planner is refreshing the Files lines and drafting the new steps.
+- `e33f2c8` **red qt-smoke fixed** (11-05 20:15): a quitting window stops its Activity timer; two checks close their windows for real. Later nightly frozen-build runs green through 12-04.
+- `44b91e0` **#36 fixed** (step 42, 11-05 21:25): Close all keeps a running run's output in the All tab; OP-12, § Escapes. Issue #36 closed.
+- `49cd2ad` **failure patterns, rules and outcome** (step 16, 11-05 21:37): schema v11, footer, History, CLI, MCP `get_run` say why; the editor is step 17.
+- `723302a` **step 40 done** (part 2, 11-05 22:00): `guard.py` refuses a publish without a stamp matching HEAD, `SHA256SUMS.txt` and its `.sig`. Not run: a real `gh release create` refused then asked.
+- `53fba41` **step 43 (TW-13) claimed 11-05 21:54, never finished:** its work sits uncommitted in the tree, last touched 11-05 22:04 (`search.py`, `qtui/sections.py`, `qtui/shell.py`, `qtui/stylesheet.py`, `BEHAVIOUR.md`, `qt_smoke.py`, `test_ryos.py`; +290 −29). Waits for Vũ: resume or discard.
+- `08a42a6` **devflow adopted for real** (12-04 22:49): profile and config refreshed, `docs/architecture/`, CI's `harness` job replaced by the devflow job; `add-ryos-feature`, `fix-ryos-bug`, `ryos-secretary`, four `ryos-*` agents, `session_start.py`, `harness_checks.py` retired; `release-ryos`, `ryos-tester`, `ryos-reviewer` and RYOS's `guard.py` kept until 2.4.0 ships. CI on it running at 23:00.
+- **Not yet in the plan from the 11-05 step 33 answers:** the planner's refreshed Files lines and lanes, and the two new steps (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes). Step 33 stays open until they land.
+- **Next:** settle step 43's uncommitted work; then 44 (SM-13); step 33's refresh before the B and C lanes go parallel; meanwhile 17 can run alone on `main`.
 - **Self-update is untested for real:** steps 4–10 each note "not run against real GitHub or a frozen build". Steps 11 and 12 are the first real tests.
 
 ## v2.4, by step
@@ -85,14 +92,15 @@ Kept by the secretary (`/ryos-secretary` in Claude Code, or a claude.ai session 
 | 38 | Claim a step when you start | ✅ `e39e71a` |
 | 39 | Offer release candidates (P7) | ✅ `7b74e98` |
 | 12 | The early candidate (Vũ's gate) | rc1 published (`6b9d12e`), tester PASS, Vũ's checklist all ticked (`dcd5309`); row not closed yet |
-| 40 | No publish without a passing release_check; portable zip | part 1 ✅ `299cd5a`; part 2 waits for Vũ (guard.py) |
+| 40 | No publish without a passing release_check; portable zip | ✅ `299cd5a`, `723302a` |
 | 41 | Fix the maximised-layout hang (#33, #35) | closed as CNR (Vũ, 11-05): defects A and B and logging in `a5f5547`; the hang never reproduced |
 | — | Python 3.14 for frozen builds; devflow adopted | ✅ `5a0512c`, `510d27e` (not plan steps) |
-| 42–44 | Fix #36, TW-13, SM-13 (one tab, in order) | — (planned 11-05) |
+| 42–44 | Fix #36, TW-13, SM-13 (one tab, in order) | 42 ✅ `44b91e0`; 43 claimed 11-05, work uncommitted in the tree; 44 — |
 | 13–15 | Backlog | ✅ `e040990`, `3c0e0a5`, `2d9175e`; found TW-13 and SM-13 bugs |
 | 34 | Frozen builds in CI | ✅ `1f52ecb`, `ecdc290` (nightly green) |
-| — | Red CI on `73a61e1` | fix `bb1c11b`, CI running |
-| 16–24, 36 | B and C (lanes decided at step 33); type checks alongside | — |
+| — | Red CI on `73a61e1` | fixed `bb1c11b`, `e33f2c8` |
+| 16–24, 36 | B and C (lanes decided at step 33); type checks alongside | 16 ✅ `49cd2ad`; rest — |
+| — | devflow adopted, RYOS's own skills retired | ✅ `08a42a6` (not a plan step) |
 | 25–28 | D: secrets, then triggers | — |
 | 29, 30 | Test phase (with two RC-to-RC updates); release | — |
 
@@ -103,27 +111,26 @@ Kept by the secretary (`/ryos-secretary` in Claude Code, or a claude.ai session 
 
 ## Secretary skill and planner agent
 
-In place since `2e15204`: `.claude/skills/ryos-secretary/SKILL.md` (`/ryos-secretary`) and `.claude/agents/ryos-planner.md`. `docs/STATUS.md` in the repo is the master.
+Since `08a42a6` (2026-12-04): devflow's `/devflow:manage-project` and `devflow:planner`; the `ryos-secretary` skill and `ryos-planner` agent (in place since `2e15204`) are retired. `docs/STATUS.md` in the repo is the master.
 
 ## Found by the behaviour map
 
 - **OP-15:** "Clear output between runs" did nothing → fixed, 2.4 step 1 (`685d5aa`).
 - **GR-33:** a scheduled run outside its group's base folder got the outside-folder note → fixed, 2.4 step 2 (`2e9867c`).
 - **SM-16:** starring, or maximising with full rows, left select mode → fixed, 2.4 step 3 (`2a9c973`).
-- **TW-13:** the no-match hint's links to other groups are missing from the Qt window since v2.0.0 → found at 2.4 step 14 (`3c0e0a5`), not planned yet.
-- **SM-13:** with a search active, Select All ticks the hidden rows and Run/Delete selected act on them → found at 2.4 step 15 (`2d9175e`), not planned yet.
+- **TW-13:** the no-match hint's links to other groups are missing from the Qt window since v2.0.0 → found at 2.4 step 14 (`3c0e0a5`), step 43 (claimed, uncommitted).
+- **SM-13:** with a search active, Select All ticks the hidden rows and Run/Delete selected act on them → found at 2.4 step 15 (`2d9175e`), step 44.
 
-## Open GitHub issues (checked 2026-11-05 20:05)
+## Open GitHub issues (checked 2026-12-04 23:00; nothing new since 11-05)
 
 | # | Title | Where |
 |---|---|---|
-| 36 | Close all deletes the logs of running runs (2.4.0-rc1, windows-ai, compact). No steps. OP-12 says Close all keeps running tabs; `close_all_output` (`ryos/qtui/shell.py:850`) keeps their tabs but always clears the All tab, which holds running output too. | proposed: 2.4 fix-bug step (OP-12), waits for Vũ |
 | 35 | App stuck in fullscreen (maximised) again; Task Manager shows six RYOS processes (2.4.0-rc1, windows-ai, compact). No steps; the log ends with normal runs, no error. | 2.4 step 41 closed as CNR (11-05); defects A and B fixed in `a5f5547`; issue still open on GitHub |
-| 34 | Suggestion: create a script from text only, without a .bat or .ps1 file (2.4.0-rc1) | proposed, not yet planned |
+| 34 | Suggestion: create a script from text only, without a .bat or .ps1 file (2.4.0-rc1) | not decided; waits for Vũ (2.4 or later) |
 | 33 | App stuck after right-click > Edit on a pipeline in the maximised layout (2.3.1, windows-ai, compact). Log has no error. | 2.4 step 41 closed as CNR (as #35); issue still open on GitHub |
 | 32 | Suggestion: check a run's status from MCP (a long pipeline looked hung to Claude); owner adds "anything to show in the RYOS app?" | 2.4 steps 20 (keep run output), 21 (agents read history, progress) and 22 (CLI and agent runs show in the window) |
 
-Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1.
+Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by step 42 (`44b91e0`).
 
 ## User feedback
 
