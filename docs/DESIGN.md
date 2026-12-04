@@ -120,7 +120,7 @@ Rows and buttons cover default, hover, focus, disabled, running, succeeded, fail
 
 ## Inputs
 
-Mouse and keyboard, plus file drops. Targets at least 24 px high on compact rows. Keyboard focus must stay visible; the review-ryos-ui checks cover tab order and names.
+Mouse and keyboard, plus file drops. Targets at least 24 px high on compact rows. Keyboard focus must stay visible; `.claude/skills/run-ryos/scripts/audit.py` checks tab order and names.
 
 ## Motion
 

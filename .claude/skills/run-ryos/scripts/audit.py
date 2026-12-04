@@ -1,6 +1,6 @@
 """Measure what a UI review can measure, so the eye is spent on what it can't.
 
-    uv run python .claude/skills/review-ryos-ui/scripts/audit.py [--theme ID ...]
+    uv run python .claude/skills/run-ryos/scripts/audit.py [--theme ID ...]
 
 Builds the real window off screen (the run-ryos driver: a throwaway data
 folder loaded with samples/, nothing shown on any monitor), opens every
@@ -342,7 +342,7 @@ def write_report(findings: dict, contrast: list, hexes: list, sizes: Counter,
     out = ROOT / ".claude" / "discarded" / f"ui-audit-{today}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     lines = [f"# RYOS UI audit ({today})", "",
-             "Measured by `review-ryos-ui/scripts/audit.py`. Leads to check, not verdicts:",
+             "Measured by `run-ryos/scripts/audit.py`. Leads to check, not verdicts:",
              "a finding may be right for RYOS -- say why when you keep it.", ""]
     totals = Counter()
     for screen, checks in findings.items():

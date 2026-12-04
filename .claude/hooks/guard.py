@@ -877,7 +877,7 @@ TRUE_WORDS = frozenset({"true", "t", "1"})
 STAMP_WRITE_MESSAGE = (
     "guard.py refused: this writes dist/release_check.passed, the release_check pass stamp. "
     "Only tests/release_check.py writes it, when every case passes; never write, copy or edit "
-    "it by hand (release-ryos A4)."
+    "it by hand."
 )
 _REPO_FLAG = r"(?:(?:-r|--repo)(?:\s+|=)?\S+\s+)?"
 _HIDDEN_PUBLISH = re.compile(
@@ -1153,7 +1153,7 @@ def _segment_verdict(segment: Segment, places: Places, assigned: dict[str, str],
         return ALLOW, False
     if _sign_release(expanded):
         return Verdict("deny", "guard.py refused: tools/sign_release.py sign/new is Vũ's; he signs "
-                               "releases himself (release-ryos A3b)."), False
+                               "releases himself."), False
     if writes_stamp(expanded, redirects, body):
         return Verdict("deny", STAMP_WRITE_MESSAGE), False
     if not expanded and segment.substitution and any(

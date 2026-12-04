@@ -102,7 +102,7 @@ the select bar (7.0–8.4:1), the whole output panel (6.0–11.3:1), menus
 - Every icon-only button has an accessible name; a row's name says its last
   outcome ("Deploy site, last run failed") and its description says its keys.
 
-`.claude/skills/review-ryos-ui/scripts/audit.py` measures all of it.
+`.claude/skills/run-ryos/scripts/audit.py` measures all of it.
 
 ## If you add a theme
 

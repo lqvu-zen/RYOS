@@ -77,7 +77,7 @@ Accepted by Vũ 2026-10-14 (all planner recommendations, P1–P22):
 | 27 D2 File triggers: rules, storage, firing | coding session (Opus, DB + threading) | `/add-ryos-feature` |
 | 28 D2 File triggers: dialog, badge, Up next | coding session | `/add-ryos-feature` |
 | 29 The 2.4 release test phase | coding session (High) | `/add-ryos-feature` for `release_check.py`; tester and checklist by hand |
-| 30 Release 2.4 | coding session (High) + Vũ | `/release-ryos`; Vũ names the version |
+| 30 Release 2.4 | coding session (High) + Vũ | `/devflow-release:release` (was `/release-ryos`, retired 2026-12-04); Vũ names the version |
 | 31 Harness: permissions, hooks and checks | coding session (Opus, security) + Vũ | `/add-ryos-feature`; Vũ approves the ask and deny lists |
 | 32 Loop rules | coding session | `/add-ryos-feature`; skill and agent edits |
 | 33 The plan as a graph | secretary + `ryos-planner` + Vũ | `/ryos-secretary`; docs only |
@@ -481,7 +481,7 @@ _Standing rule: every release goes through the test phase._ New `release_check.p
 - D1, a masked secret through the CLI, in a namespaced target that is removed afterwards;
 - `session_smoke` with a trigger in both layouts.
 
-The `ryos-tester` brief covers the update flow. Vũ's checklist adds:
+The release tester's brief covers the update flow. Vũ's checklist adds:
 - two real updates in a row from GitHub through the app, RC to RC (for example rc1 → rc2 → rc3), in the window build and with RYOS Agent's `ryos-cli update` (amended 2026-10-19: once 2.4 ships, a bug in its downloader or signature check can only be fixed by a manual update);
 - a rollback;
 - the swap with Defender's real-time protection on;
@@ -497,11 +497,11 @@ The `ryos-tester` brief covers the update flow. Vũ's checklist adds:
 ### 30 — Release 2.4
 **Needs:** 29, green CI.
 **Gate:** Vũ names the version and confirms each "needs a human" item before publishing.
-`/release-ryos`, and **Vũ names the version**. The order: build, Vũ signs, `release_check`, an RC pre-release, `ryos-tester` PASS, Vũ's checklist ticked, then promote the same commit with the release review printing `READY TO PUBLISH`. The release notes say 2.3.x users update by hand once, and name #32.
+`/devflow-release:release` (amended 2026-12-04: `release-ryos`, `ryos-tester` and `ryos-reviewer` retired; the release profile is `.claude/devflow.md` § Release, Try it and Checklist), and **Vũ names the version**. The order: build, Vũ signs, `release_check`, an RC pre-release, the release tester PASS, Vũ's checklist ticked, then promote the same commit with the release review printing `READY TO PUBLISH`. The release notes say 2.3.x users update by hand once, and name #32.
 **Done when:**
 - the release is published with the four zips, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`;
 - #32 is closed with a link;
-- the new schema's fixture is added (`make_fixtures.py`, `release-ryos` B7);
+- the new schema's fixture is added (`make_fixtures.py`; `.claude/devflow.md` § Release, After);
 - `dist/` is cleared;
 - `release-2.4.0.md` and `release-2.4.0-brief.md` are moved to `docs/archive/` with their links fixed.
 

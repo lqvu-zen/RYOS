@@ -154,7 +154,7 @@ check. Fix nothing yet.
 
 **Tester agent on a release candidate** (coding tab):
 ```
-Run ryos-tester on the {vX.Y.Z-rcN} zips in dist/: every change since
+Run devflow-release:tester on the {vX.Y.Z-rcN} zips in dist/: every change since
 {last tag}, both layouts, each relevant download. Report PASS or FAIL per
 flow, with screenshots for failures.
 ```
@@ -178,14 +178,14 @@ promotion.
 
 **Start a release candidate:**
 ```
-/release-ryos Start the release candidate for {X.Y.Z}: release_check.py,
-then publish v{X.Y.Z}-rc1 as a GitHub pre-release, then run ryos-tester.
+/devflow-release:release Start the release candidate for {X.Y.Z}: release_check.py,
+then publish v{X.Y.Z}-rc1 as a GitHub pre-release, then run the tester.
 Give me the manual checklist. Stop there; don't promote.
 ```
 
 **Promote after the RC days:**
 ```
-/release-ryos I've used v{X.Y.Z}-rc{N} for {days} days and ticked the
+/devflow-release:release I've used v{X.Y.Z}-rc{N} for {days} days and ticked the
 checklist: {anything worth noting}. Promote the same commit to v{X.Y.Z}:
 release_check.py, then the release review (READY TO PUBLISH), then publish.
 Close the issues the notes name.
@@ -193,7 +193,7 @@ Close the issues the notes name.
 
 **A new RC after a fix:**
 ```
-/release-ryos rc{N} had {problem}, now fixed in {commit}. Cut
+/devflow-release:release rc{N} had {problem}, now fixed in {commit}. Cut
 v{X.Y.Z}-rc{N+1} through the same flow.
 ```
 
@@ -217,7 +217,7 @@ pages affected by {feature or release}.
 
 **A UI review:**
 ```
-/review-ryos-ui Review {screen, e.g. the compact rows and the detail pane},
+/devflow-ui:review-ui Review {screen, e.g. the compact rows and the detail pane},
 in both layouts and two themes. Findings first; change nothing until I agree.
 ```
 

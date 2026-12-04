@@ -27,7 +27,7 @@ The devflow skills and agents read this file for everything specific to this pro
 | Behaviour map | `docs/BEHAVIOUR.md` |
 | Version | `ryos/__init__.py` (`__version__`), `setup_cxfreeze.py` (`version=`) |
 | Area docs (read first: the routing table in `CLAUDE.md`, "When to read an area's doc first") | `docs/architecture/` |
-| Seeing the window, UI review, tutorial screenshots | `.claude/skills/run-ryos/`, `.claude/skills/review-ryos-ui/`, `.claude/skills/ryos-tutorial-generator/` (RYOS's own; no devflow equivalent) |
+| Seeing the window, UI review, tutorial screenshots | `.claude/skills/run-ryos/` (with `scripts/audit.py`, the Qt measurements a `devflow-ui:review-ui` review uses), `.claude/skills/ryos-tutorial-generator/` (RYOS's own); UI reviews through `devflow-ui:review-ui` |
 
 ## Architecture rules
 
@@ -163,7 +163,7 @@ Publish with `gh release create vX.Y.Z <the six artifacts> -R lqvu-zen/RYOS --ta
 
 - Few release plans: the current one and the next at most.
 - The version number is the maintainer's: always ask, even if one was proposed earlier.
-- Every release goes through a release candidate. Until 2.4.0 ships, through RYOS's own `release-ryos` skill (with `ryos-tester` and `ryos-reviewer`); after that those retire and `devflow-release` takes over, or by hand as **Release** says. Between a candidate and its promotion only `docs/`-only commits land on `main`.
+- Every release goes through a release candidate, through `devflow-release` (from 2026-12-04; RYOS's own `release-ryos`, `ryos-tester` and `ryos-reviewer` are retired), or by hand as **Release** says. Between a candidate and its promotion only `docs/`-only commits land on `main`.
 - Every escaped bug adds its check.
 - Clear `dist/` after every release.
 - A session that breaks a process rule adds the rule or guard case that would have stopped it (`docs/BEHAVIOUR.md` § Harness escapes): a `.claude/devflow.json` entry, a `.claude/settings.json` rule, or a fix to devflow's guard in `D:\Projects\devflow`.

@@ -43,7 +43,7 @@ idle(win)                               # wait for running jobs to finish
 
 ### Writing your own flow
 
-A one-off flow (the `ryos-tester` agent works this way) is a scratch Python file outside the repo that imports the driver -- importing it points `APPDATA` at a throwaway folder, turns off registry writes and toasts, and starts the `QApplication`:
+A one-off flow (the release tester agent works this way) is a scratch Python file outside the repo that imports the driver -- importing it points `APPDATA` at a throwaway folder, turns off registry writes and toasts, and starts the `QApplication`:
 
 ```python
 import sys

@@ -4,6 +4,10 @@
     "RYOS_NO_TOASTS": "1",
     "RYOS_NO_REGISTRY": "1"
   },
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  },
   "permissions": {
     "allow": [
       "Bash(cd D:/Projects/RYOS)",
@@ -25,7 +29,7 @@
       "Bash(uvx mypy *)",
       "Bash(uv run --no-project python tools/devflow_checks.py *)",
       "Bash(uv run python .claude/skills/run-ryos/driver.py*)",
-      "Bash(uv run python .claude/skills/review-ryos-ui/scripts/audit.py*)",
+      "Bash(uv run python .claude/skills/run-ryos/scripts/audit.py*)",
       "Bash(uv run python .claude/skills/ryos-tutorial-generator/scripts/capture.py*)",
       "Bash(uv run python .claude/skills/ryos-tutorial-generator/scripts/process_screenshot.py *)",
       "Bash(uv run python samples/make_import.py)",
@@ -91,39 +95,8 @@
       "PowerShell((Get-Item *).VersionInfo*)",
       "PowerShell([Console]::OutputEncoding=[Text.Encoding]::UTF8)",
       "Edit(/.claude/skills/run-ryos/**)",
-      "Edit(/.claude/skills/review-ryos-ui/**)",
       "Edit(/.claude/skills/ryos-tutorial-generator/**)",
-      "Edit(/.claude/skills/release-ryos/**)",
       "Read(~/.claude/skills/**)"
-    ],
-    "ask": [
-      "Bash(gh release create*)",
-      "Bash(gh release edit*)",
-      "Bash(gh release delete*)",
-      "Bash(gh release upload*)",
-      "Bash(gh api *releases*)",
-      "Bash(git push --force*)",
-      "Bash(git push -f*)",
-      "Bash(git push * --force*)",
-      "Bash(git push * -f*)",
-      "Bash(git push *+*)",
-      "Bash(git push --mirror*)",
-      "Bash(git push * --mirror*)",
-      "PowerShell(gh release create*)",
-      "PowerShell(gh release edit*)",
-      "PowerShell(gh release delete*)",
-      "PowerShell(gh release upload*)",
-      "PowerShell(gh api *releases*)",
-      "PowerShell(git push --force*)",
-      "PowerShell(git push -f*)",
-      "PowerShell(git push * --force*)",
-      "PowerShell(git push * -f*)",
-      "PowerShell(git push *+*)",
-      "PowerShell(git push --mirror*)",
-      "PowerShell(git push * --mirror*)",
-      "Edit(/.claude/settings.json)",
-      "Edit(/.claude/hooks/**)",
-      "Edit(/.claude/devflow.json)"
     ],
     "deny": [
       "Bash(git checkout *docs/STATUS.md*)",
@@ -154,6 +127,35 @@
       "Edit(//**/*.p8)",
       "Read(~/.claude/.credentials.json)"
     ],
+    "ask": [
+      "Bash(gh release create*)",
+      "Bash(gh release edit*)",
+      "Bash(gh release delete*)",
+      "Bash(gh release upload*)",
+      "Bash(gh api *releases*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git push *+*)",
+      "Bash(git push --mirror*)",
+      "Bash(git push * --mirror*)",
+      "PowerShell(gh release create*)",
+      "PowerShell(gh release edit*)",
+      "PowerShell(gh release delete*)",
+      "PowerShell(gh release upload*)",
+      "PowerShell(gh api *releases*)",
+      "PowerShell(git push --force*)",
+      "PowerShell(git push -f*)",
+      "PowerShell(git push * --force*)",
+      "PowerShell(git push * -f*)",
+      "PowerShell(git push *+*)",
+      "PowerShell(git push --mirror*)",
+      "PowerShell(git push * --mirror*)",
+      "Edit(/.claude/settings.json)",
+      "Edit(/.claude/hooks/**)",
+      "Edit(/.claude/devflow.json)"
+    ],
     "additionalDirectories": [
       "D:\\Projects\\RYOS\\.claude\\discarded",
       "D:\\Projects\\RYOS\\dist"
@@ -173,8 +175,8 @@
       }
     ]
   },
-  "attribution": {
-    "commit": "",
-    "pr": ""
+  "enabledPlugins": {
+    "devflow-release@devflow": true,
+    "devflow-ui@devflow": true
   }
 }

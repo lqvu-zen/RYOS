@@ -141,7 +141,7 @@ on a seed whose `text` misses 4.5:1 on `bg` or `surface`.
 
 Every clickable thing is at least `target-min` (24px); every icon button has an
 accessible name; every field is linked to its label; Tab reaches every control
-and shows where it is. `.claude/skills/review-ryos-ui/scripts/audit.py`
+and shows where it is. `.claude/skills/run-ryos/scripts/audit.py`
 measures all of it.
 
 Every raw palette pair the audit measures clears its floor in every shipped

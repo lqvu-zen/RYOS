@@ -6,7 +6,7 @@ Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretar
 
 - **Vũ ("Zenitus", maintainer):** decides, merges, picks version numbers, uses each release candidate, runs the manual checks, reviews the behaviour map.
 - **Planner:** an Opus session in Claude Code at high effort, for planning only, e.g. turning `docs/plans/release-2.4.0-brief.md` into a plan.
-- **Coding sessions:** Claude Code in VS Code running `/devflow:next-step`, `/devflow:add-feature` / `/devflow:fix-bug` with the `devflow:*` agents, and `release-ryos` with `ryos-tester` and `ryos-reviewer` until 2.4.0 ships (`08a42a6`).
+- **Coding sessions:** Claude Code in VS Code running `/devflow:next-step`, `/devflow:add-feature` / `/devflow:fix-bug` with the `devflow:*` agents, and `/devflow-release:release` with its tester for candidates and releases (RYOS's own release skill and agents retired 2026-12-04).
 - **Secretary:** keeps this status, the decision log and the open items; checks GitHub issues and the repo; writes plan steps when Vũ decides something. Never writes code; commits only its own doc files and never pushes.
 
 ## Working practices
@@ -170,6 +170,7 @@ All checks passed: `windows-ai` MCP with no Python or `uv` on `PATH`; Claude Des
 
 ## Decision log
 
+- 2026-12-04 23:20: **RYOS's own `release-ryos`, `ryos-tester`, `ryos-reviewer` and `review-ryos-ui` are removed now, not after 2.4.0 ships** (Vũ; changes the keep-until-2.4.0 part of `08a42a6`). `devflow-release` and `devflow-ui` are installed and take over: step 30 and later candidates run `/devflow-release:release` from `.claude/devflow.md` § Release. `review-ryos-ui`'s Qt measuring script stays as `.claude/skills/run-ryos/scripts/audit.py`. RYOS's `guard.py` stays (UP-35). The project's unused global plugins (cloudflare, cowork-plugin-management) are already off in Claude Code but still synced from claude.ai: Vũ turns them off there.
 - 2026-11-05 20:30: **Step 40 part 2 approved** (Vũ, the secretary's recommendations): the `guard.py` publish gate; `ask` with a matching stamp; `gh api` POST to releases and `gh release upload --clobber` gated too; writes to the stamp file denied; the stamp holds the `.sig` hash too; no ancestor stamps. The `.python-version` question is overtaken by `5a0512c`.
 - 2026-11-05 20:30: **Step 33 answered** (Vũ, the secretary's recommendations): "files don't overlap" means no shared function (shared lists such as the Status table allowed); **B and C run in parallel** as the planner's four pairs (16/18, 17/19, 23/21, 24/22) in two lanes, at most two at once, after the planner refreshes the Files lines against today's code; splitting `handle_step_done` becomes its own step before 20 (engine lane); `shell.py` made mypy-clean once, as its own step before the lanes, with step 36's CI change; the menu-dispatch extraction lands at 26; step 18's designer settles the jobs/Activity boundary. Questions 3 and 4 (20 beside the backlog, 38 beside 37) are overtaken.
 - 2026-11-05 20:30: **#36, TW-13 and SM-13 join 2.4 as `/devflow:fix-bug` steps, ahead of step 16** (the secretary's recommendation): Close all clearing running output, the missing group links in the no-match hint, Select All ticking rows a search hides.
