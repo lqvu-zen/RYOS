@@ -370,6 +370,56 @@ class TestEditRemoveExpose(_Manage):
         self.assertEqual(self.ryos("expose", "Tools/ship", "on", "--pipeline", "--yes")[0], 0)
         self.assertTrue(self.db.is_agent_exposed("pipeline", pid))
 
+    def test_fail_on_adds_in_order_and_skips_a_repeat(self):
+        code, out, _ = self.ryos("edit", "Tools/backup", "--fail-on", "boom",
+                                 "--fail-on=-x", "--fail-on", "boom")
+        self.assertEqual(code, 0)
+        self.assertIn("Failure patterns: 'boom', '-x'.", out)
+        self.ryos("edit", "Tools/backup", "--fail-on", "late", "--fail-on", "boom")
+        self.assertEqual(self.db.failure_rules(self.sid), (["boom", "-x", "late"], False))
+
+    def test_no_fail_on_removes_and_names_what_it_has(self):
+        self.db.set_failure_rules(self.sid, ["a", "b"], False)
+        self.assertEqual(self.ryos("edit", "Tools/backup", "--no-fail-on", "a",
+                                   "--fail-on", "c")[0], 0)
+        self.assertEqual(self.db.failure_rules(self.sid), (["b", "c"], False))
+        code, _, err = self.ryos("edit", "Tools/backup", "--no-fail-on", "x",
+                                 "--name", "nightly")
+        self.assertEqual(code, cli.EXIT_REFUSED)
+        self.assertIn("has no failure pattern 'x' (it has: 'b', 'c')", err)
+        self.assertEqual(self.db.get(self.sid)[1], "backup")
+        self.assertEqual(self.db.failure_rules(self.sid), (["b", "c"], False))
+
+    def test_a_bad_pattern_is_refused_and_nothing_changes(self):
+        for pattern, why in (("foo(", "not a valid pattern"), (".*", "empty line")):
+            with self.subTest(pattern=pattern):
+                code, _, err = self.ryos("edit", "Tools/backup", "--fail-on", "ok",
+                                         "--fail-on", pattern, "--name", "nightly",
+                                         "--group", "Elsewhere")
+                self.assertEqual(code, cli.EXIT_REFUSED)
+                self.assertIn(why, err)
+                self.assertEqual(self.db.get(self.sid)[1], "backup")
+                self.assertNotIn("Elsewhere", self.db.list_groups())
+                self.assertEqual(self.db.failure_rules(self.sid), ([], False))
+
+    def test_fail_on_common_on_and_off(self):
+        code, out, _ = self.ryos("edit", "Tools/backup", "--fail-on-common", "on")
+        self.assertEqual((code, self.db.failure_rules(self.sid)), (0, ([], True)))
+        self.assertIn("Failure patterns: the common set.", out)
+        _, out, _ = self.ryos("edit", "Tools/backup", "--fail-on", "boom")
+        self.assertIn("Failure patterns: 'boom' (and the common set).", out)
+        _, out, _ = self.ryos("edit", "Tools/backup", "--fail-on-common", "off",
+                              "--no-fail-on", "boom")
+        self.assertIn("Failure patterns: none.", out)
+        self.assertEqual(self.db.failure_rules(self.sid), ([], False))
+
+    def test_edit_without_fail_on_keeps_the_rules(self):
+        self.db.set_failure_rules(self.sid, ["boom"], True)
+        code, out, _ = self.ryos("edit", "Tools/backup", "--name", "nightly")
+        self.assertEqual(code, 0)
+        self.assertNotIn("Failure patterns", out)
+        self.assertEqual(self.db.failure_rules(self.sid), (["boom"], True))
+
     def test_presets(self):
         self.assertEqual(self.ryos("preset", "add", "Tools/backup", "quick",
                                    "--params=--fast")[0], 0)

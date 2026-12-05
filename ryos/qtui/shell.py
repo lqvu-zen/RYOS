@@ -53,7 +53,8 @@ from .menus import build_menu
 from .quickrun import MainThreadInvoker, QuickRunBar
 from .running import RunningSection
 from ..jobs import live_statuses, own_runs
-from .stylesheet import stylesheet
+from ..failurepatterns import ERROR_LINE, WARNING_LINE
+from .stylesheet import output_line_colors, stylesheet
 from . import icons
 from .icons import IconButton, IconLabel
 from .widgets import FlowLayout, literal, set_tooltip
@@ -74,6 +75,7 @@ class OutputPane(QWidget):
 
     #: Palette key for each tag's text colour; anything else is stdout.
     TAG_COLORS = {"stderr": "out_stderr", "info": "out_status", "ok": "out_success"}
+    LINE_KINDS = {ERROR_LINE: "error", WARNING_LINE: "warn"}
 
     def __init__(self, palette: dict | None = None, parent: QWidget | None = None):
         super().__init__(parent)
@@ -126,7 +128,15 @@ class OutputPane(QWidget):
     def _format(self, tag: str):
         from PySide6.QtGui import QColor, QTextCharFormat
         fmt = QTextCharFormat()
-        fmt.setForeground(QColor(self._palette[self.TAG_COLORS.get(tag, "out_stdout")]))
+        kind = self.LINE_KINDS.get(tag)
+        if kind is None:
+            fmt.setForeground(QColor(self._palette[self.TAG_COLORS.get(tag, "out_stdout")]))
+            return fmt
+        colors = output_line_colors(self._palette)
+        fmt.setForeground(QColor(colors[f"line_{kind}_fg"]))
+        fmt.setBackground(QColor(colors[f"line_{kind}_bg"]))
+        if tag == ERROR_LINE:
+            fmt.setFontWeight(700)
         return fmt
 
     def _write(self, entries: list) -> None:
@@ -165,7 +175,9 @@ class OutputPane(QWidget):
             prefix = outputpanel.step_prefix(step[1])
             if line.startswith(prefix):
                 bold = self._format(tag)
-                bold.setForeground(QColor(step_colour(step[0], self._palette["out_bg"])))
+                surface = (bold.background().color().name() if tag in self.LINE_KINDS
+                           else self._palette["out_bg"])
+                bold.setForeground(QColor(step_colour(step[0], surface)))
                 bold.setFontWeight(700)
                 cursor.insertText(prefix, bold)
                 line = line[len(prefix):]

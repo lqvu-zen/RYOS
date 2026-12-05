@@ -819,9 +819,40 @@ def check_script_dialog(app):
     if db.get(sid) is not None:
         PROBLEMS.append("confirming Delete did not delete")
 
+    judged = db.add("judged", str(outside), "", _sys.executable, "First")
+    kept_rules = (["boom", "exit [0-9]+"], True)
+    dlg = ScriptDialog(db=db, script_id=judged)
+    dlg.t_fail_on.setPlainText("boom\n\nexit [0-9]+")
+    dlg.fail_on_common.setChecked(True)
+    if not dlg.save() or db.failure_rules(judged) != kept_rules:
+        PROBLEMS.append(f"failure patterns stored as {db.failure_rules(judged)!r}")
+    dlg = ScriptDialog(db=db, script_id=judged)
+    if (dlg.t_fail_on.toPlainText() != "boom\nexit [0-9]+"
+            or not dlg.fail_on_common.isChecked()
+            or dlg.form() != scriptform.load_form(db, judged)):
+        PROBLEMS.append(f"failure patterns not shown again: {dlg.form()}")
+    refused: list = []
+    dlg.warn = lambda title, text: refused.append((title, text))
+    dlg.e_name.setText("renamed")
+    dlg.t_fail_on.setPlainText("fine\n\nfoo(\nlast")
+    if (dlg.save() or [t for t, _x in refused] != [scriptform.FAIL_ON_TITLE]
+            or not refused[0][1].startswith("Line 3:")):
+        PROBLEMS.append(f"a bad pattern was not refused: {refused}")
+    if db.get(judged)[1] != "judged" or db.failure_rules(judged) != kept_rules:
+        PROBLEMS.append("a refused save still wrote something")
+    if (dlg.t_fail_on.textCursor().blockNumber() != 2
+            or dlg.focusWidget() is not dlg.t_fail_on
+            or dlg.t_fail_on.toPlainText() != "fine\n\nfoo(\nlast"):
+        PROBLEMS.append("the refusal did not leave the cursor on the bad line")
+    dlg.t_fail_on.setPlainText("other")
+    dlg.fail_on_common.setChecked(False)
+    dlg.reject()
+    if db.failure_rules(judged) != kept_rules:
+        PROBLEMS.append("Cancel wrote the failure patterns")
+
     print("  [ok] script dialog: first group, relative path under a base, "
           "browse refusal, presets, launcher/work dir/env stored, gear reloads, "
-          "Cancel writes nothing, verdicts, delete")
+          "Cancel writes nothing, verdicts, delete, failure patterns")
     win.deleteLater()
 
 
@@ -8216,6 +8247,91 @@ def check_pattern_failure(app):
           "History say which rule and line")
 
 
+def check_failure_highlights(app):
+    import sys as _sys
+    import tempfile
+    import time as _time
+
+    from ryos.db import ScriptDB
+    from ryos.failurepatterns import ERROR_LINE, WARNING_LINE
+    from ryos.qtui.jobs import JobBridge
+    from ryos.qtui.shell import MainWindow
+    from ryos.qtui.stylesheet import output_line_colors
+    from ryos.themes import REFERENCE
+
+    def drawn(pane):
+        doc = pane.text.document()
+        out = []
+        for i in range(doc.blockCount()):
+            block = doc.findBlockByNumber(i)
+            fmt = block.begin().fragment().charFormat()
+            wash = fmt.background()
+            out.append((block.text(),
+                        wash.color().name() if wash.style().value else None,
+                        fmt.fontWeight()))
+        return out
+
+    def expected(palette):
+        colors = output_line_colors(palette)
+        return [("plain", None), ("boom", colors["line_error_bg"].lower()),
+                ("careful", colors["line_warn_bg"].lower())]
+
+    win = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False,
+                                                  "max_output_lines": 4})
+    win.add_output_tab("job:1", "job")
+    for text, tag in (("plain", None), ("boom", ERROR_LINE), ("careful", WARNING_LINE)):
+        win.append_output(text + "\n", tab_key="job:1", tag=tag)
+    pane = win._output_tabs["job:1"]
+    win.output_tabs.setCurrentWidget(pane)
+    for name in ("dark", "light"):
+        win.apply_palette(REFERENCE[name])
+        got = drawn(pane)
+        if [(text, wash) for text, wash, _w in got] != expected(REFERENCE[name]):
+            PROBLEMS.append(f"failure highlights, {name}: drawn {got}")
+        if [w >= 700 for _t, _b, w in got] != [False, True, False]:
+            PROBLEMS.append(f"failure highlights, {name}: weights {got}")
+    win.output_errors.setChecked(True)
+    if pane.text.toPlainText() != "boom":
+        PROBLEMS.append(f"failure highlights: errors only showed {pane.text.toPlainText()!r}")
+    for i in range(3):
+        win.append_output(f"late {i}\n", tab_key="job:1", tag=ERROR_LINE)
+        win.append_output(f"warn {i}\n", tab_key="job:1", tag=WARNING_LINE)
+    if pane.text.toPlainText().splitlines() != ["late 1", "late 2"]:
+        PROBLEMS.append("failure highlights: errors only after the cap showed "
+                        f"{pane.text.toPlainText()!r}")
+    win.output_errors.setChecked(False)
+    if pane.text.toPlainText().splitlines() != ["late 1", "warn 1", "late 2", "warn 2"]:
+        PROBLEMS.append(f"failure highlights: all lines after the cap "
+                        f"{pane.text.toPlainText()!r}")
+    win.deleteLater()
+
+    tmp = Path(tempfile.mkdtemp())
+    script = tmp / "noisy.py"
+    script.write_text("print('ok')\nprint('warning: x')\nprint('error: y')\n",
+                      encoding="utf-8")
+    db = ScriptDB(tmp / "qt.db")
+    db.create_group("G")
+    sid = db.add("noisy", str(script), "", _sys.executable, "G")
+    db.set_failure_rules(sid, [], True)
+    bridge = JobBridge(db, {"max_parallel_jobs": 4})
+    seen: list = []
+    finished: list = []
+    bridge.output.connect(lambda key, text, tag, *_step: seen.append((tag, text)))
+    bridge.finished.connect(finished.append)
+    bridge.start()
+    bridge.run_script(sid, "noisy", str(script), "", _sys.executable)
+    end = _time.time() + 25
+    while _time.time() < end and not finished:
+        app.processEvents()
+        _time.sleep(0.02)
+    bridge.stop()
+    for tag, line in ((ERROR_LINE, "error: y"), (WARNING_LINE, "warning: x")):
+        if not any(t == tag and line in text for t, text in seen):
+            PROBLEMS.append(f"failure highlights: {line!r} did not arrive as {tag}: {seen}")
+    print("  [ok] failure highlights: error and warning lines washed in two themes, "
+          "kept right by Errors only and the cap, and tagged from a real run")
+
+
 def main() -> int:
     print("RYOS Qt smoke starting...")
     import os
@@ -8300,6 +8416,7 @@ def main() -> int:
     check_ampersands_show(app)
     check_startup_and_log_options(app)
     check_pattern_failure(app)
+    check_failure_highlights(app)
     left = close_down(app)
     if left:
         PROBLEMS.append(f"still alive after closing down: {sorted(set(left))}")

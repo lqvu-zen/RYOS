@@ -155,6 +155,8 @@ element:
 | Item | Meaning |
 | --- | --- |
 | `("stdout", job_id, line)` | A line of normal output. |
+| `("error_line", job_id, line)` | A line one of the script's failure patterns matched (highlighted; kept under Errors only). |
+| `("warning_line", job_id, line)` | A common-set warning line (`warning:`, `Warning:`, `WARNING`), only with the common set ticked; never fails a run. |
 | `("stderr", job_id, line)` | A line shown in red (e.g. launch-failure detail). |
 | `("done", job_id, script_id, "error", message)` | Launch failed — no process was created. |
 | `("done_tag", job_id, script_id, status, tag, footer)` | Process finished; `status` is `ok`/`error`, footer carries the exit code. |
@@ -163,6 +165,18 @@ A job can have several steps running at once, so handles live in
 `Job.processes` (`step_token -> Popen`). `Stop` clears the remaining queue and
 walks `job.active_processes()`, calling `.terminate()` on each live handle.
 `Job.current_process` remains for the single-step path only.
+
+## Export file versions
+
+`ScriptDB.export_to_file` writes a `version` number. Every field added after v1
+is defaulted on read, so older files still import.
+
+| Version | Added |
+| --- | --- |
+| 4 | Per-script flags (`temp_param`, `detached`, `is_favorite`, `label_color`); per-step `params_override` and `trigger_mode`. |
+| 5 | `env_vars`, `work_dir`. |
+| 6 | Per-step failure policy (`on_failure`, `retries`, `run_when`). |
+| 7 | Per-script `failure_patterns` (list, in order) and `fail_on_common` (0/1). |
 
 ## Data flow: running a script
 

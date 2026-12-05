@@ -16,6 +16,9 @@ import json
 import os
 from dataclasses import dataclass, field
 
+from .failurepatterns import (
+    COMMON_PATTERNS, bad_pattern, patterns_from_text, text_from_patterns,
+)
 from .interpreter import POWERSHELL_RUN, format_env_text, parse_env_text
 from .quickrun import _is_inside
 
@@ -52,7 +55,8 @@ def resolve_path(*, base_dir: str, relative: str, absolute: str,
 
 
 def validate(*, name: str, path: str, interpreter: str, base_dir: str = "",
-             group_name: str = "", path_exists: bool = True) -> Check:
+             group_name: str = "", path_exists: bool = True,
+             fail_on_text: str = "") -> Check:
     """Whether this script can be saved.
 
     ``path_exists`` is passed in rather than looked up, so this stays pure and
@@ -74,6 +78,12 @@ def validate(*, name: str, path: str, interpreter: str, base_dir: str = "",
         return verdict.refuse(
             "Missing Info", "Path is required when no interpreter is set.",
             verdict.WARNING)
+    line_no = bad_failure_line(fail_on_text)
+    if line_no is not None:
+        pattern = _lines(fail_on_text)[line_no - 1]
+        return verdict.refuse(FAIL_ON_TITLE,
+                              f"Line {line_no}: {bad_pattern(pattern)}",
+                              verdict.WARNING)
     if path and base_dir and not _is_inside(path, base_dir):
         # A question, not a refusal: a script can live outside its group's
         # folder (a copy or move that found no matching file keeps its own),
@@ -88,6 +98,17 @@ def validate(*, name: str, path: str, interpreter: str, base_dir: str = "",
         return Check(CONFIRM, "Warning",
                      f"File not found:\n{path}\n\nSave anyway?")
     return _OK
+
+
+def _lines(text: str) -> list[str]:
+    return [line.removesuffix("\r") for line in (text or "").split("\n")]
+
+
+def bad_failure_line(text: str) -> "int | None":
+    for number, line in enumerate(_lines(text), 1):
+        if line.strip() and bad_pattern(line):
+            return number
+    return None
 
 
 #: The picker key for "use the script's own parameters".
@@ -127,6 +148,12 @@ AGENT_HELP = ("An AI agent connected through RYOS's MCP server may run this, wit
               "agent run unasked.")
 ENV_HINT = "One KEY=value per line; blank to inherit only the system environment"
 DELETE_PROMPT = ("Delete", "Delete this script?")
+FAIL_ON_TITLE = "Failure patterns"
+FAIL_ON_FIELD = "Failure patterns:"
+FAIL_ON_HINT = ("One regular expression per line. A run whose output has a matching "
+                "line fails, even with exit code 0. Blank: judged by its exit code. "
+                "A launcher is not judged by them.")
+FAIL_ON_COMMON_LABEL = f"Also use the common patterns ({', '.join(COMMON_PATTERNS)})"
 
 
 def delete_prompt(used_in=()) -> tuple[str, str]:
@@ -209,6 +236,8 @@ class ScriptForm:
     env_text: str = ""
     presets: list = field(default_factory=list)     # [(label, params)]
     agent_exposed: bool = False
+    fail_on_text: str = ""
+    fail_on_common: bool = False
 
 
 def load_form(db, script_id: "int | None", default_group: str = "") -> ScriptForm:
@@ -219,13 +248,15 @@ def load_form(db, script_id: "int | None", default_group: str = "") -> ScriptFor
     if not rec:
         return ScriptForm(group=default_group)
     _id, name, path, params, interp, grp, temp_param, env_vars, work_dir = rec[:9]
+    patterns, use_common = db.failure_rules(script_id)
     return ScriptForm(
         name=name or "", path=path or "", params=params or "",
         interpreter=interp or "", group=grp or "",
         temp_param=bool(temp_param), detached=bool(db.is_detached(script_id)),
         work_dir=work_dir or "", env_text=format_env_text(env_vars),
         presets=[(label, p) for _pid, label, p in db.list_param_presets(script_id)],
-        agent_exposed=db.is_agent_exposed("script", script_id))
+        agent_exposed=db.is_agent_exposed("script", script_id),
+        fail_on_text=text_from_patterns(patterns), fail_on_common=use_common)
 
 
 def save_form(db, script_id: "int | None", form: ScriptForm) -> int:
@@ -247,6 +278,8 @@ def save_form(db, script_id: "int | None", form: ScriptForm) -> int:
                            work_dir=form.work_dir.strip())
     db.replace_param_presets(script_id, [(label, p) for label, p in form.presets])
     db.set_agent_exposed("script", script_id, form.agent_exposed)
+    db.set_failure_rules(script_id, patterns_from_text(form.fail_on_text),
+                         form.fail_on_common)
     return script_id
 
 

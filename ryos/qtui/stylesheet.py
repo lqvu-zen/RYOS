@@ -126,6 +126,19 @@ def drawn_colors(c: dict) -> dict:
     }
 
 
+def output_line_colors(c: dict) -> dict:
+    out = c["out_bg"]
+    error_bg = _mix(out, _readable_on(c["error"], (out,)), 0.22)
+    warn_ink = _readable_on(c["warn_fg"], (out,))
+    warn_bg = _mix(out, warn_ink, 0.22)
+    return {
+        "line_error_bg": error_bg,
+        "line_error_fg": _readable_on(c["out_stderr"], (error_bg, out)),
+        "line_warn_bg": warn_bg,
+        "line_warn_fg": _readable_on(warn_ink, (warn_bg, out)),
+    }
+
+
 #: (colour from drawn_colors, the fills it sits on, minimum) -- for the tests.
 DRAWN_PAIRS = (
     ("primary_fg", ("accent",), TEXT_MIN),
@@ -487,6 +500,7 @@ QPlainTextEdit#envEdit {{
     border-radius: 3px;
     font-family: Consolas, "Courier New", monospace;
 }}
+QPlainTextEdit#envEdit:focus {{ border: 1px solid {c['accent']}; }}
 
 /* --- inputs --------------------------------------------------------- */
 QLineEdit, QComboBox, QSpinBox {{

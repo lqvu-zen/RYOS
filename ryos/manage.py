@@ -30,6 +30,7 @@ from dataclasses import dataclass
 
 from . import scriptform
 from .db import ScriptDB
+from .failurepatterns import bad_pattern
 from .headless import PIPELINE, SCRIPT, Target
 
 
@@ -93,7 +94,9 @@ def add_script(db: ScriptDB, file: str, *, name: str | None = None, group: str =
 
 def edit_script(db: ScriptDB, target: Target, *, name: str | None = None,
                 group: str | None = None, work_dir: str | None = None,
-                params: str | None = None, confirmed: bool = False) -> Target:
+                params: str | None = None, confirmed: bool = False,
+                fail_on: list[str] | None = None, no_fail_on: list[str] | None = None,
+                fail_on_common: bool | None = None) -> Target:
     """Change what was given and leave the rest -- environment, presets,
     launcher flag and agents' access untouched."""
     rec = db.get(target.item_id)
@@ -102,6 +105,7 @@ def edit_script(db: ScriptDB, target: Target, *, name: str | None = None,
     _id, old_name, path, old_params, interp, old_group, _tmp, _env, old_wd = rec[:9]
     name = old_name if name is None else name.strip()
     group = (old_group or "") if group is None else group.strip()
+    rules = _changed_rules(db, target, fail_on, no_fail_on, fail_on_common)
     if (name, group) != (old_name, old_group or ""):
         _check_name(db, name, group, but=target.item_id)
     if group != (old_group or ""):
@@ -113,7 +117,38 @@ def edit_script(db: ScriptDB, target: Target, *, name: str | None = None,
     db.update(target.item_id, name, path,
               old_params if params is None else params.strip(), interp or "", group,
               work_dir=folder)
+    if rules is not None:
+        db.set_failure_rules(target.item_id, *rules)
     return Target(SCRIPT, target.item_id, name, group)
+
+
+def _changed_rules(db: ScriptDB, target: Target, fail_on: list[str] | None,
+                   no_fail_on: list[str] | None,
+                   fail_on_common: bool | None) -> tuple[list[str], bool] | None:
+    if not fail_on and not no_fail_on and fail_on_common is None:
+        return None
+    patterns, use_common = db.failure_rules(target.item_id)
+    for pattern in fail_on or ():
+        why = bad_pattern(pattern)
+        if why:
+            raise ManageError(why)
+    for pattern in no_fail_on or ():
+        if pattern not in patterns:
+            have = ", ".join(repr(p) for p in patterns) or "none"
+            raise ManageError(f"{target.ref!r} has no failure pattern {pattern!r} "
+                              f"(it has: {have}).")
+    patterns = [p for p in patterns if p not in (no_fail_on or ())]
+    for pattern in fail_on or ():
+        if pattern not in patterns:
+            patterns.append(pattern)
+    return patterns, use_common if fail_on_common is None else fail_on_common
+
+
+def rules_summary(patterns, common: bool) -> str:
+    listed = ", ".join(repr(p) for p in patterns)
+    if common:
+        listed = f"{listed} (and the common set)" if listed else "the common set"
+    return f"Failure patterns: {listed or 'none'}."
 
 
 def remove_script(db: ScriptDB, target: Target) -> None:

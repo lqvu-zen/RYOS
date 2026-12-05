@@ -189,6 +189,17 @@ class TestRunningAScript(_Base):
         self.assertEqual(self.db.run_failures([r[0] for r in rows]),
                          {rows[0][0]: run.failed_by})
 
+    def test_matched_lines_reach_the_output_unchanged(self):
+        seen = []
+        runner = HeadlessRunner(self.db, on_output=lambda run, text, tag: seen.append(text))
+        self.addCleanup(runner.stop_all)
+        sid = self.script("gcc", "print('ok')\nprint('warning: w')\nprint('gcc: error: x')\n")
+        self.db.set_failure_rules(sid, [], True)
+        run = runner.wait(runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertEqual(run.status, "error")
+        self.assertEqual(list(run.lines)[:3], ["ok", "warning: w", "gcc: error: x"])
+        self.assertTrue("".join(seen).startswith("ok\nwarning: w\ngcc: error: x\n"))
+
     def test_output_streams_to_the_caller(self):
         seen = []
         runner = HeadlessRunner(self.db, on_output=lambda run, text, tag: seen.append(text))

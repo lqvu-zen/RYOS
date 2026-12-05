@@ -17,6 +17,9 @@ from .logger import get_logger
 _log = get_logger("failurepatterns")
 
 COMMON_PATTERNS = ("error:", "FAILED", "Traceback")
+COMMON_WARNINGS = ("warning:", "Warning:", "WARNING")
+ERROR_LINE = "error_line"
+WARNING_LINE = "warning_line"
 MAX_MATCH_CHARS = 1000
 MAX_SHOWN_CHARS = 300
 
@@ -46,6 +49,37 @@ def compile_rules(patterns, use_common: bool) -> tuple[Rule, ...]:
     return tuple(rules)
 
 
+_WARNING_RULES = tuple(Rule(p, True, re.compile(re.escape(p))) for p in COMMON_WARNINGS)
+
+
+def bad_pattern(pattern: str) -> str | None:
+    """Why a pattern cannot be a failure rule, in words; None when it can."""
+    try:
+        regex = re.compile(pattern)
+    except re.error as e:
+        return (f'"{pattern}" is not a valid pattern ({e.msg}'
+                + (f" at position {e.pos}" if e.pos is not None else "")
+                + "). Write it as a Python regular expression, or put a backslash "
+                "before ( ) [ ] * + ? to match it literally.")
+    if regex.search(""):
+        return (f'"{pattern}" matches an empty line, so every run would fail. '
+                "Make it match some text, e.g. error: rather than .*")
+    return None
+
+
+def patterns_from_text(text: str) -> list[str]:
+    patterns = []
+    for line in (text or "").split("\n"):
+        line = line[:-1] if line.endswith("\r") else line
+        if line.strip():
+            patterns.append(line)
+    return patterns
+
+
+def text_from_patterns(patterns) -> str:
+    return "\n".join(patterns)
+
+
 def strip_ansi(text: str) -> str:
     return _ANSI.sub("", text) if "\x1b" in text else text
 
@@ -68,22 +102,27 @@ def _shown(line: str) -> str:
 
 
 class Watch:
-    """One attempt's matcher: fed every line, keeps the first hit."""
+    """One attempt's matcher: fed every line, keeps the first hit and says
+    whether each line is an error line, a warning line or neither."""
 
     def __init__(self, rules) -> None:
         self.rules = tuple(rules)
+        self.warnings = _WARNING_RULES if any(r.common for r in self.rules) else ()
         self.lines = 0
         self.hit: Hit | None = None
 
-    def feed(self, line: str) -> None:
+    def feed(self, line: str) -> str | None:
         self.lines += 1
-        if self.hit is not None:
-            return
         text = strip_ansi(line[:MAX_MATCH_CHARS])
         for rule in self.rules:
             if rule.regex.search(text):
-                self.hit = Hit(rule.pattern, rule.common, _shown(line), self.lines)
-                return
+                if self.hit is None:
+                    self.hit = Hit(rule.pattern, rule.common, _shown(line), self.lines)
+                return ERROR_LINE
+        for rule in self.warnings:
+            if rule.regex.search(text):
+                return WARNING_LINE
+        return None
 
 
 def to_json(d: dict) -> str:

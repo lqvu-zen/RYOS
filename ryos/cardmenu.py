@@ -342,6 +342,7 @@ def _copy_script(db, script_id: int, group: str) -> int | None:
     presets = [(label, p) for _pid, label, p in db.list_param_presets(script_id)]
     if presets:
         db.replace_param_presets(new_id, presets)
+    db.set_failure_rules(new_id, *db.failure_rules(script_id))
     if (path, work_dir) == (rec[2], rec[8] or "") and db.is_agent_exposed(SCRIPT, script_id):
         db.set_agent_exposed(SCRIPT, new_id, True)
     source = next((r for r in db.list_all() if r[0] == script_id), None)
@@ -358,8 +359,9 @@ def _how_it_runs(db, rec, group: str) -> tuple:
     _copy_script keeps."""
     script_id, _name, _path, params, interp, _group, temp_param, env_vars, _wd = rec[:9]
     path, work_dir = repointed_paths(db, rec, group)
+    patterns, use_common = db.failure_rules(script_id)
     return (path, params or "", interp or "", int(temp_param or 0), env_vars or "",
-            work_dir, bool(db.is_detached(script_id)))
+            work_dir, bool(db.is_detached(script_id)), tuple(patterns), use_common)
 
 
 def _same_script_in(db, script_id: int, group: str) -> int | None:

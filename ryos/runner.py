@@ -6,6 +6,8 @@ can be unit-tested with a real subprocess and a plain ``queue.Queue``.
 
 Queue protocol (each item is a tuple keyed by its first element):
     ("stdout", job_id, line)
+    ("error_line", job_id, line)                          a line a failure pattern matched
+    ("warning_line", job_id, line)                        a common-set warning line
     ("stderr", job_id, line)                              launch failure detail
     ("done",     job_id, script_id, "error", message)     launch failed, no process
     ("done_tag", job_id, script_id, status, tag, footer)  process finished (status ok/error)
@@ -26,7 +28,7 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime
 
-from .failurepatterns import Watch, footer_line
+from .failurepatterns import ERROR_LINE, WARNING_LINE, Watch, footer_line
 from .interpreter import RunSpec, working_dir_for
 from .logger import get_logger
 
@@ -163,9 +165,10 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
     with stream.lock:
         stream.cut = True
         if stream.partial:
+            kind = "stdout"
             if stream.watch is not None:
-                stream.watch.feed(stream.partial)
-            _put(("stdout", job.job_id, stream.partial))
+                kind = stream.watch.feed(stream.partial) or "stdout"
+            _put((kind, job.job_id, stream.partial))
             if log_output:
                 _log.debug("[%s] %s", name, stream.partial.rstrip())
             stream.partial = ""
@@ -217,9 +220,10 @@ def _forward_output(proc, stream, put, job_id, name, log_output) -> None:
                 return
             *lines, stream.partial = (stream.partial + text).split("\n")
             for line in lines:
+                kind = "stdout"
                 if stream.watch is not None:
-                    stream.watch.feed(line)
-                put(("stdout", job_id, line + "\n"))
+                    kind = stream.watch.feed(line) or "stdout"
+                put((kind, job_id, line + "\n"))
                 if log_output:
                     _log.debug("[%s] %s", name, line.rstrip())
 
@@ -249,7 +253,7 @@ class OutputAction:
     unit-testable without a display.
     """
     text: str | None        # text to append (None = append nothing)
-    tag: str | None          # output tag: "info" / "stderr" / "ok" / None (stdout default)
+    tag: str | None
     status: str | None       # last_run_status to record (None = not a completion)
     sid: int | None          # script id for a completion (None otherwise)
     step_done: bool          # whether this item completes a run step
@@ -273,5 +277,8 @@ def decode_output_item(item: tuple) -> OutputAction:
     if kind == "stderr":
         token = item[3] if len(item) > 3 else None
         return OutputAction(text=item[2], tag="stderr", status=None, sid=None, step_done=False, token=token)
+    if kind in (ERROR_LINE, WARNING_LINE):
+        token = item[3] if len(item) > 3 else None
+        return OutputAction(text=item[2], tag=kind, status=None, sid=None, step_done=False, token=token)
     token = item[3] if len(item) > 3 else None
     return OutputAction(text=item[2], tag=None, status=None, sid=None, step_done=False, token=token)

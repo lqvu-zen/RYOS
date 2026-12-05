@@ -6,6 +6,7 @@ the window.
     ryos pipeline <pipeline> [--timeout S] [--json]
     ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--expose] [--yes]
     ryos edit <script> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
+              [--fail-on REGEX]... [--no-fail-on REGEX]... [--fail-on-common on|off]
     ryos remove <script> [--yes]
     ryos expose <script> on|off [--pipeline] [--yes]
     ryos expose --group G on|off [--yes]      (the group's scripts and pipelines, as they are now)
@@ -144,12 +145,20 @@ def _parser() -> argparse.ArgumentParser:
                      help="Let AI agents run it (asks at the terminal).")
     add.add_argument("--yes", action="store_true", help=yes_help)
 
-    ed = sub.add_parser("edit", help="Change a script's name, group, folder or parameters.")
+    ed = sub.add_parser("edit", help="Change a script's name, group, folder, parameters "
+                                    "or failure patterns.")
     ed.add_argument("ref", metavar="SCRIPT")
     ed.add_argument("--name")
     ed.add_argument("--group")
     ed.add_argument("--workdir", metavar="DIR")
     ed.add_argument("--params", metavar="TEXT", help=params_help)
+    ed.add_argument("--fail-on", action="append", metavar="REGEX",
+                    help="Fail a run that prints a line matching this (repeatable). "
+                         "Write --fail-on=\"-x\" when it starts with a dash.")
+    ed.add_argument("--no-fail-on", action="append", metavar="REGEX",
+                    help="Remove a failure pattern (repeatable).")
+    ed.add_argument("--fail-on-common", choices=("on", "off"),
+                    help="Also use the common patterns, or stop.")
     ed.add_argument("--yes", action="store_true", help=yes_help)
 
     rm = sub.add_parser("remove", help="Remove a script (asks first).")
@@ -436,10 +445,18 @@ def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
         said = f"Added {target.ref} (#{target.item_id})"
         said += ", available to agents." if args.expose else "."
     elif command == "edit":
-        target = manage.edit_script(db, _find(db, SCRIPT, args.ref), name=args.name,
-                                    group=args.group, work_dir=args.workdir,
-                                    params=args.params, confirmed=args.yes)
+        found = _find(db, SCRIPT, args.ref)
+        before = db.failure_rules(found.item_id)
+        common_flag = None if args.fail_on_common is None else args.fail_on_common == "on"
+        target = manage.edit_script(db, found, name=args.name, group=args.group,
+                                    work_dir=args.workdir, params=args.params,
+                                    confirmed=args.yes, fail_on=args.fail_on,
+                                    no_fail_on=args.no_fail_on,
+                                    fail_on_common=common_flag)
         said = f"Changed {target.ref}."
+        after = db.failure_rules(target.item_id)
+        if after != before:
+            said += "\n" + manage.rules_summary(*after)
     elif command == "remove":
         target = _find(db, SCRIPT, args.ref)
         steps = manage.pipelines_using(db, target)

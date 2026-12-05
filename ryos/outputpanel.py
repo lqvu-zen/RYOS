@@ -9,6 +9,8 @@ Pure: takes keys and counts, returns keys and counts.
 
 from __future__ import annotations
 
+from .failurepatterns import ERROR_LINE
+
 #: The tab that mirrors every job's output.
 ALL = "all"
 
@@ -96,7 +98,7 @@ COPIED = "Log copied to clipboard."
 
 #: Line tags that stay visible under "Errors only". Everything else -- plain
 #: output, status lines, the green success line -- is hidden, not removed.
-ERROR_TAGS = frozenset({"stderr"})
+ERROR_TAGS = frozenset({"stderr", ERROR_LINE})
 
 
 def saved_status(path: str) -> str:

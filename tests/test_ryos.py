@@ -291,7 +291,7 @@ class TestScriptDBExportImport(unittest.TestCase):
             path = f.name
         self.db.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 6)
+        self.assertEqual(data["version"], 7)
         self.assertIn("exported_at", data)
         self.assertEqual(len(data["scripts"]), 2)
         names = [s["name"] for s in data["scripts"]]
@@ -2878,6 +2878,15 @@ class TestDecodeOutputItem(unittest.TestCase):
         a = decode_output_item(("done_tag", 5, 9, "ok", "ok", "footer", "tok"))
         self.assertEqual((a.status, a.sid, a.step_done, a.token), ("ok", 9, True, "tok"))
 
+    def test_error_and_warning_lines(self):
+        for kind in ("error_line", "warning_line"):
+            with self.subTest(kind=kind):
+                a = decode_output_item((kind, 5, "x\n"))
+                self.assertEqual((a.text, a.tag, a.status, a.step_done, a.token),
+                                 ("x\n", kind, None, False, None))
+                a = decode_output_item((kind, 5, "x\n", "tok"))
+                self.assertEqual((a.text, a.tag, a.token), ("x\n", kind, "tok"))
+
     def test_round_trip_with_runner(self):
         # An item produced by run_subprocess decodes to a completed step.
         q = _queue.Queue()
@@ -4066,7 +4075,7 @@ class TestExportImportFidelity(unittest.TestCase):
         path = self._tmp_json()
         src.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 6)
+        self.assertEqual(data["version"], 7)
 
     def test_payload_carries_the_new_step_fields(self):
         src, _pid = self._populated_db()
@@ -4076,6 +4085,24 @@ class TestExportImportFidelity(unittest.TestCase):
         step = data["pipelines"][0]["steps"][1]
         self.assertEqual(step["params_override"], "--override")
         self.assertEqual(step["trigger_mode"], TRIGGER_WITH)
+
+    def test_failure_patterns_round_trip(self):
+        src, _pid = self._populated_db()
+        sid = next(r[0] for r in src.list_all() if r[1] == "Alpha")
+        src.set_failure_rules(sid, ["z", "a"], True)
+        path = self._tmp_json()
+        src.export_to_file(path)
+        dst = _make_db()
+        dst.import_from_file(path)
+        by_name = {r[1]: r[0] for r in dst.list_all()}
+        self.assertEqual(dst.failure_rules(by_name["Alpha"]), (["z", "a"], True))
+        self.assertEqual(dst.failure_rules(by_name["Beta"]), ([], False))
+
+    def test_an_older_file_imports_with_none(self):
+        db = _make_db()
+        db.import_from_file(self._write(self._v3_payload()))
+        for row in db.list_all():
+            self.assertEqual(db.failure_rules(row[0]), ([], False))
 
     # ---- backward compatibility ------------------------------------------
 
@@ -6159,6 +6186,12 @@ class TestCloneCarriesEverything(unittest.TestCase):
         self.assertIsNone(clone[6], "clone inherited last_run_at")
         self.assertIsNone(clone[7], "clone inherited last_run_status")
 
+    def test_failure_patterns(self):
+        self.db.set_failure_rules(self.sid, ["z", "a"], True)
+        self.db.clone_group("G", "G copy")
+        clone = self._script_in("G copy")
+        self.assertEqual(self.db.failure_rules(clone[0]), (["z", "a"], True))
+
     # -- clone_pipeline ---------------------------------------------------
     def test_clone_pipeline_carries_step_param_overrides(self):
         new_id = self.db.clone_pipeline(self.pid)
@@ -7105,6 +7138,20 @@ class TestQtStylesheet(unittest.TestCase):
             with self.subTest(theme=name):
                 self.assertIn("QMainWindow", qss_for(name))
 
+    def test_output_line_highlights_read_in_every_theme(self):
+        from ryos.qtui.stylesheet import TEXT_MIN, output_line_colors
+        for name, seed in self._all_seeds().items():
+            pal = build_palette(seed)
+            lines = output_line_colors(pal)
+            for kind in ("error", "warn"):
+                for fill in (lines[f"line_{kind}_bg"], pal["out_bg"]):
+                    with self.subTest(theme=name, kind=kind, fill=fill):
+                        self.assertGreaterEqual(
+                            contrast_ratio(lines[f"line_{kind}_fg"], fill), TEXT_MIN)
+            with self.subTest(theme=name):
+                self.assertNotEqual(lines["line_error_bg"], pal["out_bg"])
+                self.assertNotEqual(lines["line_error_bg"], lines["line_warn_bg"])
+
     def test_drawn_text_reads_in_every_shipped_theme(self):
         # Measured rendering every theme: tooltips were about 1.2:1 on the
         # light themes, white on Nord's accent 2.0:1, the favourite star
@@ -7275,6 +7322,24 @@ class TestScriptFormValidation(unittest.TestCase):
         self.assertEqual(check.kind, scriptform.CONFIRM)
         self.assertIn("outside", check.title.lower())
         self.assertIn("G", check.message)
+
+    def test_a_bad_pattern_is_refused_with_its_line(self):
+        text = "ok\n\nfoo("
+        check = scriptform.validate(name="x", path="/x/a.py", interpreter="",
+                                    fail_on_text=text)
+        self.assertEqual((check.kind, check.title),
+                         (scriptform.REFUSE, "Failure patterns"))
+        self.assertTrue(check.message.startswith('Line 3: "foo(" is not a valid pattern'),
+                        check.message)
+        self.assertEqual(scriptform.bad_failure_line(text), 3)
+        self.assertIsNone(scriptform.bad_failure_line("ok\r\n\nerror:"))
+
+    def test_a_bad_pattern_is_refused_before_the_path_question(self):
+        check = scriptform.validate(name="x", path="/elsewhere/a.py", interpreter="",
+                                    base_dir="/base", group_name="G",
+                                    path_exists=False, fail_on_text="foo(")
+        self.assertEqual((check.kind, check.title),
+                         (scriptform.REFUSE, "Failure patterns"))
 
     def test_the_relative_box_only_for_a_path_inside(self):
         base = os.path.join(os.sep, "base")
@@ -8282,6 +8347,11 @@ class TestOutputPanelRules(unittest.TestCase):
             self.assertFalse(outputpanel.shown_when_filtered(tag, True))
             self.assertTrue(outputpanel.shown_when_filtered(tag, False))
 
+    def test_errors_only_keeps_pattern_matched_lines(self):
+        self.assertTrue(outputpanel.shown_when_filtered("error_line", True))
+        self.assertFalse(outputpanel.shown_when_filtered("warning_line", True))
+        self.assertTrue(outputpanel.shown_when_filtered("warning_line", False))
+
     def test_match_label(self):
         self.assertEqual(outputpanel.match_label("", 3, 1), "")
         self.assertEqual(outputpanel.match_label("x", 0, None), "no matches")
@@ -8399,6 +8469,16 @@ class TestScriptFormLoadSave(unittest.TestCase):
         scriptform.save_form(db, sid, scriptform.ScriptForm(name="n", path="/p.py"))
         self.assertFalse(db.get(sid)[7])
         self.assertEqual(scriptform.load_form(db, sid).env_text, "")
+
+    def test_failure_patterns_round_trip(self):
+        db = _make_db()
+        form = scriptform.ScriptForm(name="n", path="/p.py",
+                                     fail_on_text="boom\n^E[0-9]+ ", fail_on_common=True)
+        sid = scriptform.save_form(db, None, form)
+        self.assertEqual(db.failure_rules(sid), (["boom", "^E[0-9]+ "], True))
+        self.assertEqual(scriptform.load_form(db, sid), form)
+        scriptform.save_form(db, sid, scriptform.ScriptForm(name="n", path="/p.py"))
+        self.assertEqual(db.failure_rules(sid), ([], False))
 
     def test_agents_off_unless_ticked_and_untickable(self):
         db = _make_db()
@@ -10836,6 +10916,26 @@ class TestCopyBetweenGroups(unittest.TestCase):
                     self.assertEqual(self.db.list_schedules(**{key: new_id}), [])
                     self.assertEqual(len(self.db.list_schedules(**{key: item_id})), 1)
 
+    def test_copy_and_clone_carry_failure_patterns(self):
+        self.db.set_failure_rules(self.build, ["z", "a"], True)
+        for how, new_id in (
+                ("copy", cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, self.build, "B")),
+                ("clone", cardmenu.clone(self.db, cardmenu.SCRIPT, self.build))):
+            with self.subTest(how=how):
+                self.assertEqual(self.db.failure_rules(new_id), (["z", "a"], True))
+
+    def test_a_script_with_other_rules_is_not_reused(self):
+        pid = self.db.create_pipeline("ship", "A")
+        self.db.add_pipeline_step(pid, self.build)
+        there = cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, self.build, "B")
+        for patterns, common in ((["boom"], False), ([], True)):
+            with self.subTest(patterns=patterns, common=common):
+                self.db.set_failure_rules(self.build, patterns, common)
+                new_pid = cardmenu.copy_to_group(self.db, cardmenu.PIPELINE, pid, "B")
+                used = self.db.list_pipeline_steps(new_pid)[0][1]
+                self.assertNotEqual(used, there)
+                self.assertEqual(self.db.failure_rules(used), (patterns, common))
+
     def test_pasting_into_its_own_group_is_a_copy_beside_it(self):
         new_id = cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, self.build, "A")
         self.assertEqual(self.db.get(new_id)[1], "build (copy)")
@@ -11497,6 +11597,49 @@ class TestFailurePatterns(unittest.TestCase):
         self.assertEqual(failurepatterns.footer_line(d),
                          "  ✗ " + failurepatterns.describe(d) + "\n")
 
+    def test_feed_marks_every_matching_line_and_keeps_the_first_hit(self):
+        w = self.watch(["error:"])
+        marks = [w.feed(line) for line in ("x error: a", "ok", "y error: b")]
+        self.assertEqual(marks, [failurepatterns.ERROR_LINE, None, failurepatterns.ERROR_LINE])
+        self.assertEqual((w.hit.line, w.hit.line_no, w.lines), ("x error: a", 1, 3))
+
+    def test_warnings_only_with_the_common_set(self):
+        for line in ("cc: warning: x", "UserWarning: y", "WARNING z"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.watch(["boom"]).feed(line))
+                w = self.watch(common=True)
+                self.assertEqual(w.feed(line), failurepatterns.WARNING_LINE)
+                self.assertIsNone(w.hit)
+        self.assertIsNone(self.watch(common=True).feed("warnings are fine"))
+
+    def test_an_error_rule_wins_over_a_warning(self):
+        w = self.watch(common=True)
+        self.assertEqual(w.feed("warning: and error: both"), failurepatterns.ERROR_LINE)
+        self.assertEqual(w.hit.rule, "error:")
+        w = self.watch(["careful"], common=True)
+        self.assertEqual(w.feed("WARNING careful"), failurepatterns.ERROR_LINE)
+
+    def test_bad_pattern_names_the_problem_and_passes_a_good_one(self):
+        self.assertEqual(
+            failurepatterns.bad_pattern("foo("),
+            '"foo(" is not a valid pattern (missing ), unterminated subpattern at '
+            "position 3). Write it as a Python regular expression, or put a backslash "
+            "before ( ) [ ] * + ? to match it literally.")
+        for good in ("error:", r"\bFAIL\w+", r"foo\("):
+            with self.subTest(good=good):
+                self.assertIsNone(failurepatterns.bad_pattern(good))
+        for empty in (".*", "x?", "^$"):
+            with self.subTest(empty=empty):
+                self.assertIn("matches an empty line", failurepatterns.bad_pattern(empty))
+
+    def test_patterns_from_text_skips_blank_lines(self):
+        self.assertEqual(failurepatterns.patterns_from_text("a\r\n\n   \n b \nc\r"),
+                         ["a", " b ", "c"])
+        self.assertEqual(failurepatterns.patterns_from_text(""), [])
+        self.assertEqual(failurepatterns.text_from_patterns(["a", " b "]), "a\n b ")
+        self.assertEqual(failurepatterns.patterns_from_text(
+            failurepatterns.text_from_patterns(["x", "y(z)"])), ["x", "y(z)"])
+
 
 class TestFailurePatternStorage(unittest.TestCase):
     def setUp(self):
@@ -11576,7 +11719,27 @@ class TestRunnerFailurePatterns(unittest.TestCase):
         self.assertEqual(job.rule_hits[None].as_dict(),
                          {"rule": "error:", "common": True, "line": "error: boom",
                           "line_no": 2})
-        self.assertIn(("stdout", 1, "error: boom\n"), items)
+        self.assertIn(("error_line", 1, "error: boom\n"), items)
+
+    def test_a_warning_line_never_fails_the_run(self):
+        items, job = self._run("print('warning: careful'); print('ok')",
+                               failurepatterns.compile_rules([], True))
+        self.assertEqual(items[:2], [("warning_line", 1, "warning: careful\n"),
+                                     ("stdout", 1, "ok\n")])
+        self.assertEqual((items[-1][3], items[-1][4]), ("ok", "ok"))
+        self.assertEqual(job.rule_hits, {})
+
+    def test_matched_lines_carry_the_token(self):
+        items, _job = self._run("print('ok'); print('WARNING x'); print('FAILED')",
+                                failurepatterns.compile_rules([], True), token=4)
+        self.assertEqual(items[:3], [("stdout", 1, "ok\n", 4),
+                                     ("warning_line", 1, "WARNING x\n", 4),
+                                     ("error_line", 1, "FAILED\n", 4)])
+
+    def test_a_partial_last_line_is_marked(self):
+        items, _job = self._run("import sys; sys.stdout.write('ok\\nFAILED')",
+                                failurepatterns.compile_rules([], True))
+        self.assertEqual(items[:2], [("stdout", 1, "ok\n"), ("error_line", 1, "FAILED")])
 
     def test_a_token_keeps_the_seven_wide_tuple(self):
         items, job = self._run("print('FAILED')", failurepatterns.compile_rules([], True),

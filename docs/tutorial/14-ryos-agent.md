@@ -64,6 +64,9 @@ Now Claude can run the plain `backup`, `backup` with **full**, or `backup` with 
 ryos-cli list                                  everything you've added, and what Claude may run
 ryos-cli expose Tools/backup off               Claude loses it at once
 ryos-cli edit Tools/backup --params="--fast"
+ryos-cli edit Tools/backup --fail-on="ERROR \d+"    a run printing a matching line fails
+ryos-cli edit Tools/backup --no-fail-on="ERROR \d+"
+ryos-cli edit Tools/backup --fail-on-common on      also: error:, FAILED, Traceback
 ryos-cli preset remove Tools/backup quick
 ryos-cli remove Tools/backup                   asks first; add --yes to skip the question
 ```

@@ -619,6 +619,13 @@ class ScriptDB:
                     "WHERE script_id=? ORDER BY sort_order ASC, id ASC",
                     (s[0],),
                 ).fetchall()
+                failure_patterns = [r[0] for r in conn.execute(
+                    "SELECT pattern FROM failure_rules WHERE script_id=? "
+                    "ORDER BY sort_order ASC, id ASC", (s[0],))]
+                fail_on_common = conn.execute(
+                    "SELECT COALESCE(fail_on_common, 0) FROM scripts WHERE id=?",
+                    (s[0],),
+                ).fetchone()[0]
                 script_data.append({
                     "name": s[1], "path": s[2], "params": s[3],
                     "interpreter": s[4], "order_index": s[5],
@@ -627,6 +634,8 @@ class ScriptDB:
                     "is_favorite": s[9], "label_color": s[10],
                     "env_vars": s[11], "work_dir": s[12],
                     "presets": [{"label": lbl, "params": prm} for lbl, prm in presets],
+                    "failure_patterns": failure_patterns,
+                    "fail_on_common": fail_on_common,
                 })
 
             pipeline_data = []
@@ -659,7 +668,7 @@ class ScriptDB:
             # trigger_mode; v5 added env_vars / work_dir; v6 added the per-step
             # failure policy. Every one of them is defaulted on read, so older
             # files still import unchanged.
-            "version": 6,
+            "version": 7,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "groups": [{"name": g[0], "sort_order": g[1], "base_dir": g[2]} for g in groups],
             "scripts": script_data,
@@ -737,8 +746,8 @@ class ScriptDB:
                     "INSERT INTO scripts "
                     "(name, path, params, interpreter, created_at, order_index, "
                     " group_name, temp_param, detached, is_favorite, label_color, "
-                    " env_vars, work_dir) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " env_vars, work_dir, fail_on_common) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (s["name"], spath, s.get("params", ""),
                      s.get("interpreter", ""), now,
                      s.get("order_index", 0), s.get("group_name", ""),
@@ -751,7 +760,8 @@ class ScriptDB:
                      # colour for any key it doesn't know.
                      s.get("label_color") or None,
                      s.get("env_vars") or None,
-                     s.get("work_dir") or ""),
+                     s.get("work_dir") or "",
+                     int(bool(s.get("fail_on_common", 0)))),
                 )
                 new_sid = cur.lastrowid
                 path_to_id[spath] = new_sid
@@ -760,6 +770,12 @@ class ScriptDB:
                         "INSERT INTO script_param_presets (script_id, label, params, sort_order) "
                         "VALUES (?, ?, ?, ?)",
                         (new_sid, pr.get("label", ""), pr.get("params", ""), i),
+                    )
+                for i, pattern in enumerate(s.get("failure_patterns") or []):
+                    conn.execute(
+                        "INSERT INTO failure_rules (script_id, pattern, sort_order) "
+                        "VALUES (?, ?, ?)",
+                        (new_sid, pattern, i),
                     )
                 added += 1
 
@@ -1244,25 +1260,33 @@ class ScriptDB:
             source_scripts = conn.execute(
                 "SELECT id, name, path, params, interpreter, order_index, "
                 "COALESCE(temp_param, 0), env_vars, COALESCE(work_dir, ''), "
-                "COALESCE(detached, 0), COALESCE(is_favorite, 0), label_color "
+                "COALESCE(detached, 0), COALESCE(is_favorite, 0), label_color, "
+                "COALESCE(fail_on_common, 0) "
                 "FROM scripts WHERE group_name=?",
                 (source,),
             ).fetchall()
             id_map: dict[int, int] = {}
             for (old_id, s_name, path, params, interpreter, order_index,
                  temp_param, env_vars, work_dir, detached, is_favorite,
-                 label_color) in source_scripts:
+                 label_color, fail_on_common) in source_scripts:
                 cur = conn.execute(
                     "INSERT INTO scripts (name, path, params, interpreter, created_at, "
                     "last_run_at, last_run_status, order_index, group_name, temp_param, "
-                    "env_vars, work_dir, detached, is_favorite, label_color) "
-                    "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "env_vars, work_dir, detached, is_favorite, label_color, "
+                    "fail_on_common) "
+                    "VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (s_name, path, params, interpreter, now, order_index, new_name,
                      temp_param, env_vars, work_dir, detached, is_favorite,
-                     label_color),
+                     label_color, fail_on_common),
                 )
                 new_id = cur.lastrowid
                 id_map[old_id] = new_id
+                conn.execute(
+                    "INSERT INTO failure_rules (script_id, pattern, sort_order) "
+                    "SELECT ?, pattern, sort_order FROM failure_rules WHERE script_id=? "
+                    "ORDER BY sort_order ASC, id ASC",
+                    (new_id, old_id),
+                )
                 _carry_exposure(conn, "scripts", old_id, new_id)
                 presets = conn.execute(
                     "SELECT label, params, sort_order FROM script_param_presets "

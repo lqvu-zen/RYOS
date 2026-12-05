@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 from typing import Callable
 
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFileDialog, QFormLayout, QHBoxLayout,
                                QInputDialog, QLabel, QLineEdit, QListWidget,
@@ -138,6 +139,19 @@ class ScriptDialog(QDialog):
         env_hint.setObjectName("cardPath")
         form.addRow(QLabel(""), env_hint)
 
+        self.t_fail_on = QPlainTextEdit()
+        self.t_fail_on.setObjectName("envEdit")
+        self.t_fail_on.setMaximumHeight(self.t_env.maximumHeight())
+        self.t_fail_on.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.t_fail_on.setTabChangesFocus(True)
+        form.addRow(QLabel(scriptform.FAIL_ON_FIELD), self.t_fail_on)
+        fail_hint = QLabel(scriptform.FAIL_ON_HINT)
+        fail_hint.setObjectName("cardPath")
+        fail_hint.setWordWrap(True)
+        form.addRow(QLabel(""), fail_hint)
+        self.fail_on_common = QCheckBox(scriptform.FAIL_ON_COMMON_LABEL)
+        form.addRow(QLabel(""), self.fail_on_common)
+
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
                                    | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.save)
@@ -172,6 +186,8 @@ class ScriptDialog(QDialog):
         self.agent.setChecked(form.agent_exposed)
         self.e_workdir.setText(form.work_dir)
         self.t_env.setPlainText(form.env_text)
+        self.t_fail_on.setPlainText(form.fail_on_text)
+        self.fail_on_common.setChecked(form.fail_on_common)
         self._presets = list(form.presets)
         self._fill_presets()
         # Setting the group last converts the path into its relative form.
@@ -282,7 +298,8 @@ class ScriptDialog(QDialog):
             name=self.e_name.text(), path=path,
             interpreter=self.e_interp.currentText(), base_dir=self._base,
             group_name=self.e_group.currentText().strip(),
-            path_exists=bool(path) and self._path_exists(path))
+            path_exists=bool(path) and self._path_exists(path),
+            fail_on_text=self.t_fail_on.toPlainText())
 
     def form(self) -> scriptform.ScriptForm:
         return scriptform.ScriptForm(
@@ -292,12 +309,16 @@ class ScriptDialog(QDialog):
             temp_param=self.temp_param.isChecked(),
             detached=self.launcher.isChecked(), work_dir=self.e_workdir.text(),
             env_text=self.t_env.toPlainText(), presets=list(self._presets),
-            agent_exposed=self.agent.isChecked())
+            agent_exposed=self.agent.isChecked(),
+            fail_on_text=self.t_fail_on.toPlainText(),
+            fail_on_common=self.fail_on_common.isChecked())
 
     def save(self) -> bool:
         verdict = self.check()
         if verdict.kind == scriptform.REFUSE:
             self.warn(verdict.title, verdict.message)
+            if verdict.title == scriptform.FAIL_ON_TITLE:
+                self._go_to_bad_pattern()
             return False
         if verdict.needs_confirmation and not self.ask_yes_no(verdict.title,
                                                               verdict.message):
@@ -307,6 +328,15 @@ class ScriptDialog(QDialog):
             self._on_save()
         self.accept()
         return True
+
+    def _go_to_bad_pattern(self) -> None:
+        line = scriptform.bad_failure_line(self.t_fail_on.toPlainText())
+        if line is None:
+            return
+        self.t_fail_on.setFocus()
+        self.t_fail_on.setTextCursor(
+            QTextCursor(self.t_fail_on.document().findBlockByNumber(line - 1)))
+        self.t_fail_on.ensureCursorVisible()
 
     def delete(self) -> bool:
         if not self.script_id or not self.ask_yes_no(
