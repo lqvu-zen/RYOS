@@ -8,13 +8,15 @@ as in the Tk app.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QPushButton, QVBoxLayout, QWidget
 
-from .. import sections
+from .. import search, sections
 from .dragdrop import CardList
+from .widgets import FlowLayout, literal
 
 
 class Section(QWidget):
@@ -78,6 +80,8 @@ class Section(QWidget):
 class GroupPage(QWidget):
     """Every section for one group, top to bottom."""
 
+    open_group = Signal(str)
+
     def __init__(self, group: str, collapse: sections.CollapseState,
                  parent: QWidget | None = None):
         super().__init__(parent)
@@ -96,7 +100,56 @@ class GroupPage(QWidget):
         self.no_match.setWordWrap(True)
         self.no_match.hide()
         col.addWidget(self.no_match)
+        self.found_in = QWidget()
+        found_row = QVBoxLayout(self.found_in)
+        found_row.setContentsMargins(0, 0, 0, 0)
+        found_row.setSpacing(4)
+        found_label = QLabel(search.FOUND_IN)
+        found_label.setObjectName("cardPath")
+        found_row.addWidget(found_label)
+        self._found_flow = FlowLayout(spacing=4)
+        found_row.addLayout(self._found_flow)
+        self._found_links: list = []
+        self._found_buttons: list = []
+        self.found_in.hide()
+        col.addWidget(self.found_in)
         col.addStretch(1)
+
+    @property
+    def found_links(self) -> list:
+        return list(self._found_links)
+
+    def show_found_in(self, links: list) -> None:
+        links = list(links)
+        if links != self._found_links:
+            for button in self._found_buttons:
+                self._found_flow.removeWidget(button)
+                button.setParent(None)
+                button.deleteLater()
+            self._found_buttons = []
+            self._found_links = links
+            for link in links:
+                button = self._link_button(link)
+                self._found_flow.addWidget(button)
+                self._found_buttons.append(button)
+        self.found_in.setVisible(bool(links))
+
+    def _link_button(self, link) -> QPushButton:
+        from .cards import CHIP_NAME_WIDTH
+        button = QPushButton()
+        button.setObjectName("groupHintLink")
+        fm = button.fontMetrics()
+        name = fm.elidedText(link.label, Qt.TextElideMode.ElideRight,
+                             CHIP_NAME_WIDTH)
+        button.setText(literal(search.link_text(replace(link, label=name))))
+        if name != link.label:
+            button.setToolTip(link.label)
+        button.setAccessibleName(search.link_name(link))
+        button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        button.setAutoDefault(True)
+        target = "" if link.target is None else link.target
+        button.clicked.connect(lambda _=False, t=target: self.open_group.emit(t))
+        return button
 
     def apply_search(self, query: str, *, say_when_empty: bool = True) -> bool:
         """Fit the page to a search (cards are already shown or hidden).

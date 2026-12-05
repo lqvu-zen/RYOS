@@ -1016,6 +1016,7 @@ class MainWindow(QMainWindow):
         """
         page, made = self._build_page(group_name, records)
         self.card_lists[group_name] = page
+        page.open_group.connect(self._open_group_from_hint)
 
         scroll = QScrollArea()
         scroll.setWidget(page)
@@ -2501,6 +2502,7 @@ class MainWindow(QMainWindow):
         if self._db is None:
             return
         self._db.reorder_groups(grouping.group_order(keys))
+        self._apply_search(self.search_box.text())
         tail = [k for k in ("", None) if k in keys]
         if keys[len(keys) - len(tail):] != tail:
             self._defer_reload()        # Ungrouped and All go back to the end
@@ -2822,6 +2824,20 @@ class MainWindow(QMainWindow):
         if rows:
             rows[0].setFocus(Qt.FocusReason.TabFocusReason)
             page.show_row(rows[0])
+        elif page is not None and page.found_links:
+            buttons = [b for b in page.found_in.findChildren(QPushButton)
+                       if b.isVisibleTo(page)]
+            if buttons:
+                buttons[0].setFocus(Qt.FocusReason.TabFocusReason)
+
+    def _group_keys(self) -> list[str]:
+        keys = (self.group_tab_bar.tabData(i)
+                for i in range(self.group_tabs.count()))
+        return [k for k in keys if isinstance(k, str)]
+
+    def _open_group_from_hint(self, key: str) -> None:
+        self.show_group(key)
+        self.focus_first_row()
 
     def _card_for(self, kind: str, item_id: int, section: str = sections.SCRIPTS):
         """The row showing an item: in ``section`` if it is there, else any."""
@@ -3064,6 +3080,13 @@ class MainWindow(QMainWindow):
         shown = raw.strip() if query else ""
         for page in self.card_lists.values():
             page.apply_search(shown)
+        counts = search.match_counts(
+            [(key, [c._name for c in self.card_lists[key].cards])
+             for key in self._group_keys() if key in self.card_lists], query)
+        for key, page in self.card_lists.items():
+            hint = search.compute_hint(query, key, counts,
+                                       unnamed_label=self.UNGROUPED_LABEL)
+            page.show_found_in(hint.links if hint is not None else [])
         # On All, a group with no match goes, heading and all; if none is
         # left, one line says so.
         any_found = False

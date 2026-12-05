@@ -44,6 +44,7 @@ def compute_hint(
     active_group: str | None,
     counts: list[tuple[str, int]],
     dismissed: str | None = None,
+    unnamed_label: str = "Other",
 ) -> SearchHint | None:
     """Decide whether to show the 'found in other groups' hint.
 
@@ -61,11 +62,30 @@ def compute_hint(
     if active_has_match or not others:
         return None
     links = [
-        HintLink(label=("Other" if g == "" else g),
+        HintLink(label=(unnamed_label if g == "" else g),
                  target=(None if g == "" else g), count=n)
         for g, n in others
     ]
     return SearchHint(links=links)
+
+
+FOUND_IN = "Found in:"
+
+
+def match_counts(groups: list[tuple[str, list[str]]],
+                 query: str) -> list[tuple[str, int]]:
+    counts = [(group, sum(1 for name in names if matches(name, query)))
+              for group, names in groups]
+    return [(group, n) for group, n in counts if n > 0]
+
+
+def link_text(link: HintLink) -> str:
+    return f"{link.label} ({link.count})"
+
+
+def link_name(link: HintLink) -> str:
+    noun = "match" if link.count == 1 else "matches"
+    return f"Show the {link.count} {noun} in {link.label}"
 
 
 # --- Output-panel search -----------------------------------------------------

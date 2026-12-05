@@ -407,6 +407,20 @@ QPushButton#newGroupPill {{
     min-width: 26px; max-width: 26px; min-height: 26px; max-height: 26px;
 }}
 QPushButton#newGroupPill:hover {{ background: {c['tab_inactive_hover']}; }}
+QPushButton#groupHintLink {{
+    background: transparent;
+    color: {d['pill_idle_fg']};
+    border: 1px solid {d['pill_edge']};
+    border-radius: 14px;
+    padding: 4px 13px;
+    min-height: 18px;
+    font-weight: 600;
+}}
+QPushButton#groupHintLink:hover, QPushButton#groupHintLink:focus {{
+    background: {c['tab_inactive_hover']};
+}}
+QPushButton#groupHintLink:focus {{ border: 1px solid {c['accent']}; }}
+QPushButton#groupHintLink:pressed {{ background: {c['accent_wash']}; }}
 
 /* --- output panel --------------------------------------------------- */
 QPlainTextEdit#output, QTextEdit#output {{

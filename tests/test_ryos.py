@@ -3433,6 +3433,7 @@ class TestSourceIntegrity(unittest.TestCase):
 
 
 from ryos.search import HintLink, SearchHint, compute_hint, matches, normalize_query  # noqa: E402
+from ryos.search import link_name, link_text, match_counts  # noqa: E402
 
 
 class TestSearchNormalizeAndMatch(unittest.TestCase):
@@ -3475,6 +3476,32 @@ class TestComputeHint(unittest.TestCase):
     def test_unnamed_group_maps_to_other_label_and_none_target(self):
         hint = compute_hint("x", "A", [("", 2)])
         self.assertEqual(hint.links, [HintLink("Other", None, 2)])
+
+    def test_unnamed_label_is_the_callers(self):
+        hint = compute_hint("x", "A", [("", 2)], unnamed_label="Ungrouped")
+        self.assertEqual(hint.links, [HintLink("Ungrouped", None, 2)])
+
+
+class TestSearchMatchCounts(unittest.TestCase):
+    def test_counts_per_group_in_order_and_zero_groups_left_out(self):
+        groups = [("A", ["alpha"]), ("B", ["Deploy web", "deploy db", "x"]),
+                  ("", ["deploy loose"]), ("C", ["nothing"])]
+        self.assertEqual(match_counts(groups, "deploy"), [("B", 2), ("", 1)])
+
+    def test_accents_match_across_case(self):
+        self.assertEqual(match_counts([("A", ["ÉTÉ"])], "été"), [("A", 1)])
+
+    def test_no_query_counts_every_item(self):
+        self.assertEqual(match_counts([("A", ["a", "b"]), ("B", [])], ""), [("A", 2)])
+
+
+class TestHintWords(unittest.TestCase):
+    def test_link_text(self):
+        self.assertEqual(link_text(HintLink("B", "B", 3)), "B (3)")
+
+    def test_link_name_plural_and_singular(self):
+        self.assertEqual(link_name(HintLink("B", "B", 3)), "Show the 3 matches in B")
+        self.assertEqual(link_name(HintLink("C", "C", 1)), "Show the 1 match in C")
 
 
 class TestComputeInsertion(unittest.TestCase):

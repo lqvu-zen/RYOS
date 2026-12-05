@@ -6147,6 +6147,146 @@ def check_search_empty_state(app):
     print("  [ok] search: no match says so and hides empty sections; a reload keeps the filter")
 
 
+def check_search_hint_links(app):
+    """With no match in the open group, the page links to the groups that have
+    one, in every layout, and a click opens that group with the search kept."""
+    import tempfile
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QPushButton
+
+    from ryos.db import ScriptDB
+    from ryos.qtui.shell import MainWindow
+    from ryos.themes import REFERENCE
+
+    tmp = Path(tempfile.mkdtemp())
+    db = ScriptDB(tmp / "hint.db")
+    for group in ("G", "B", "C"):
+        db.create_group(group)
+    db.add("alpha", str(tmp / "a.py"), "", "", "G")
+    fav = db.add("deploy web", str(tmp / "d1.py"), "", "", "B")
+    db.set_favorite_script(fav, True)
+    db.add("Deploy db", str(tmp / "d2.py"), "", "", "B")
+    db.add("other", str(tmp / "o.py"), "", "", "B")
+    db.create_pipeline("deploy all", "B")
+    db.add_pipeline_step(db.create_pipeline("nightly", "C"), fav)
+    db.add("redeploy", str(tmp / "r.py"), "", "", "C")
+    db.add("deploy loose", str(tmp / "l.py"), "", "", "")
+
+    def links(win, group):
+        page = win.card_lists.get(group)
+        if page is None:
+            return []
+        return [b for b in page.findChildren(QPushButton)
+                if b.objectName() == "groupHintLink" and b.isVisibleTo(win)]
+
+    def any_links(win):
+        return [b for b in win.findChildren(QPushButton)
+                if b.objectName() == "groupHintLink" and b.isVisibleTo(win)]
+
+    def visible_names(win, group):
+        return sorted(c._name for c in win.card_lists[group].cards if c.isVisibleTo(win))
+
+    for layout in ("normal", "compact", "maximised", "select"):
+        win = MainWindow(REFERENCE["light"], settings={
+            "quick_run_enabled": False, "compact_mode": layout == "compact"})
+        win.load_from_db(db)
+        win.resize(1200 if layout == "maximised" else 700, 600)
+        win.show()
+        app.processEvents()
+        try:
+            if layout == "maximised":
+                win.set_workspace(True)
+                app.processEvents()
+                menus: list = []
+                win.popup = lambda menu, _pos: menus.append(menu)
+                win.group_picker.click()
+                pick = [a for a in menus[-1].actions() if a.text() == "G"] if menus else []
+                if not pick:
+                    PROBLEMS.append(f"{layout}: the picker does not offer G")
+                    continue
+                pick[0].trigger()
+            else:
+                win.show_group("G")
+            if layout == "select":
+                win.set_select_mode(True)
+            app.processEvents()
+            win.search_box.setText("deploy")
+            app.processEvents()
+            shown = [b.text() for b in links(win, "G")]
+            if shown != ["B (3)", "C (1)", "Ungrouped (1)"]:
+                PROBLEMS.append(f"{layout}: on G with no match the hint offers {shown}")
+                continue
+            win.reload()
+            app.processEvents()
+            if [b.text() for b in links(win, "G")] != shown:
+                PROBLEMS.append(f"{layout}: a reload lost the hint")
+            next(b for b in links(win, "G") if b.text() == "B (3)").click()
+            app.processEvents()
+            if win.current_group() != "B" or win.search_box.text() != "deploy":
+                PROBLEMS.append(f"{layout}: the link opened {win.current_group()!r} "
+                                f"with {win.search_box.text()!r}")
+            if visible_names(win, "B") != ["Deploy db", "deploy all", "deploy web"]:
+                PROBLEMS.append(f"{layout}: B showed {visible_names(win, 'B')}")
+            if layout == "maximised" and win.group_picker.text() != "B":
+                PROBLEMS.append(f"maximised: the picker reads {win.group_picker.text()!r}")
+            if links(win, "B"):
+                PROBLEMS.append(f"{layout}: a group with a match showed the hint")
+            win.show_group("G")
+            app.processEvents()
+            next(b for b in links(win, "G") if b.text().startswith("Ungrouped")).click()
+            app.processEvents()
+            if win.current_group() != "" or visible_names(win, "") != ["deploy loose"]:
+                PROBLEMS.append(f"{layout}: the Ungrouped link opened {win.current_group()!r}")
+            win.show_group(None)
+            app.processEvents()
+            if not win.showing_all() or any_links(win):
+                PROBLEMS.append(f"{layout}: the All tab showed the hint")
+            win.show_group("G")
+            win.search_box.setText("zzz")
+            app.processEvents()
+            if links(win, "G"):
+                PROBLEMS.append(f"{layout}: a query matching nowhere showed the hint")
+            win.search_box.setText("")
+            app.processEvents()
+            if any_links(win):
+                PROBLEMS.append(f"{layout}: the hint stayed with the search cleared")
+            if layout == "normal":
+                win.show_group("G")
+                win.search_box.setText("deploy")
+                app.processEvents()
+                win.search_box.setFocus()
+                QTest.keyClick(win.search_box, Qt.Key.Key_Down)
+                app.processEvents()
+                first = links(win, "G")[0]
+                if not first.hasFocus():
+                    PROBLEMS.append("Down from the search box did not focus the first link")
+                QTest.keyClick(first, Qt.Key.Key_Return)
+                app.processEvents()
+                if win.current_group() != "B":
+                    PROBLEMS.append(f"Return on the link opened {win.current_group()!r}")
+                win.show_group("G")
+                app.processEvents()
+                bar = win.group_tab_bar
+
+                def drag_tab(key, to):
+                    bar.moveTab(bar.tab_keys().index(key), to)
+                    QTest.mouseRelease(bar, Qt.MouseButton.LeftButton)
+                    app.processEvents()
+
+                home = bar.tab_keys().index("C")
+                drag_tab("C", bar.tab_keys().index("B"))
+                moved = [b.text() for b in links(win, "G")]
+                if moved != ["C (1)", "B (3)", "Ungrouped (1)"]:
+                    PROBLEMS.append(f"after dragging tab C before B the hint offers {moved}")
+                drag_tab("C", home)
+        finally:
+            win.close()
+            win.deleteLater()
+    print("  [ok] search: no match links to the groups that have one, in every layout")
+
+
 def check_one_icon_set(app):
     """No button or menu text carries an emoji or a symbol glyph.
 
@@ -8139,6 +8279,7 @@ def main() -> int:
     check_review_fixes(app)
     check_one_icon_set(app)
     check_search_empty_state(app)
+    check_search_hint_links(app)
     check_focus_starts_in_search(app)
     check_keyboard_through_the_list(app)
     check_tray_round_trip(app)
