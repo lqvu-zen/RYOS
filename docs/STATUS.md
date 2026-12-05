@@ -91,7 +91,7 @@ Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretar
 | 35 | Tech-debt review of the Qt app | ✅ `de6108a` |
 | 38 | Claim a step when you start | ✅ `e39e71a` |
 | 39 | Offer release candidates (P7) | ✅ `7b74e98` |
-| 12 | The early candidate (Vũ's gate) | rc1 published (`6b9d12e`), tester PASS, Vũ's checklist all ticked (`dcd5309`); row not closed yet |
+| 12 | The early candidate (Vũ's gate) | rc1 published (`6b9d12e`), tester PASS, Vũ's checklist all ticked (`dcd5309`); done, row closed 2026-12-05 |
 | 40 | No publish without a passing release_check; portable zip | ✅ `299cd5a`, `723302a` |
 | 41 | Fix the maximised-layout hang (#33, #35) | closed as CNR (Vũ, 11-05): defects A and B and logging in `a5f5547`; the hang never reproduced |
 | — | Python 3.14 for frozen builds; devflow adopted | ✅ `5a0512c`, `510d27e` (not plan steps) |
