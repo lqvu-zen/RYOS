@@ -64,19 +64,19 @@ Accepted by Vũ 2026-10-14 (all planner recommendations, P1–P22):
 | 14 Backlog: the pane, dialogs and menus | coding session | as 13 |
 | 15 Backlog: every row surface | coding session | as 13 |
 | 16 B1 Failure patterns: rules, outcome, history | coding session (Opus, DB) | `/add-ryos-feature` |
-| 17 B1 Failure patterns: editor, highlights, CLI | coding session | `/add-ryos-feature` |
-| 18 B2 Time left | coding session | `/add-ryos-feature` |
-| 19 B3 Stats | coding session | `/add-ryos-feature` |
-| 20 C1 Keep each run's output | coding session (Opus, DB) | `/add-ryos-feature` |
-| 21 C1 + #32 Agents read history and logs, and see progress | coding session | `/add-ryos-feature` |
-| 22 #32 CLI and agent runs show in the window | coding session (Opus, cross-process) | `/add-ryos-feature` |
-| 23 C2 Pipeline parameters | coding session (Opus, DB) | `/add-ryos-feature` |
-| 24 C2 Passing a value between steps | coding session (Opus, DB) | `/add-ryos-feature` |
-| 25 D1 Secrets: store, inject, mask | coding session (Opus, security) | `/add-ryos-feature` |
-| 26 D1 Secrets: dialog, CLI, delete, export | coding session (Opus, security) | `/add-ryos-feature` |
-| 27 D2 File triggers: rules, storage, firing | coding session (Opus, DB + threading) | `/add-ryos-feature` |
-| 28 D2 File triggers: dialog, badge, Up next | coding session | `/add-ryos-feature` |
-| 29 The 2.4 release test phase | coding session (High) | `/add-ryos-feature` for `release_check.py`; tester and checklist by hand |
+| 17 B1 Failure patterns: editor, highlights, CLI | coding session | `/devflow:add-feature` |
+| 18 B2 Time left | coding session | `/devflow:add-feature` |
+| 19 B3 Stats | coding session | `/devflow:add-feature` |
+| 20 C1 Keep each run's output | coding session (Opus, DB) | `/devflow:add-feature` |
+| 21 C1 + #32 Agents read history and logs, and see progress | coding session | `/devflow:add-feature` |
+| 22 #32 CLI and agent runs show in the window | coding session (Opus, cross-process) | `/devflow:add-feature` |
+| 23 C2 Pipeline parameters | coding session (Opus, DB) | `/devflow:add-feature` |
+| 24 C2 Passing a value between steps | coding session (Opus, DB) | `/devflow:add-feature` |
+| 25 D1 Secrets: store, inject, mask | coding session (Opus, security) | `/devflow:add-feature` |
+| 26 D1 Secrets: dialog, CLI, delete, export | coding session (Opus, security) | `/devflow:add-feature` |
+| 27 D2 File triggers: rules, storage, firing | coding session (Opus, DB + threading) | `/devflow:add-feature` |
+| 28 D2 File triggers: dialog, badge, Up next | coding session | `/devflow:add-feature` |
+| 29 The 2.4 release test phase | coding session (High) | `/devflow:add-feature` for `release_check.py`; tester and checklist by hand |
 | 30 Release 2.4 | coding session (High) + Vũ | `/devflow-release:release` (was `/release-ryos`, retired 2026-12-04); Vũ names the version |
 | 31 Harness: permissions, hooks and checks | coding session (Opus, security) + Vũ | `/add-ryos-feature`; Vũ approves the ask and deny lists |
 | 32 Loop rules | coding session | `/add-ryos-feature`; skill and agent edits |
