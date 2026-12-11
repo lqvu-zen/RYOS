@@ -1,7 +1,7 @@
 ---
 version: alpha
 name: RYOS
-description: A dense, quiet Windows desktop tool for running your own scripts; neutral surfaces, a muted blue accent, a green Run button (inferred, please check)
+description: A dense, quiet Windows desktop tool for running your own scripts; neutral surfaces, a muted blue accent, a Run button that fills green when you reach for it
 colors:
   primary: "#4a6fa5"
   secondary: "#3d5d8a"
@@ -37,6 +37,7 @@ typography:
 rounded:
   sm: 3px
   md: 4px
+  lg: 6px
   pill: 16px
 spacing:
   sm: 4px
@@ -70,7 +71,7 @@ Token tiers: reference tokens hold raw values; semantic tokens say what a value 
 
 ## Overview
 
-A tool people leave open all day to run their own scripts. Dense rows, muted neutrals, one accent for actions that change things, and a green Run button that is always the clearest control on a row. Every colour comes from the active theme's palette, never a literal in a widget (inferred, please check).
+A tool people leave open all day to run their own scripts. Dense rows, muted neutrals, one accent for actions that change things. A row's Run is an outlined circle until the pointer or the keyboard is on the row, then it fills green; after a failure it is a filled red Retry, so the row that needs a press is the one that stands out. Every colour comes from the active theme's palette, never a literal in a widget (inferred, please check).
 
 ## Colors
 
@@ -82,7 +83,7 @@ Segoe UI 10 pt for the interface; card names 11 pt bold (10 pt semi-bold on comp
 
 ## Layout
 
-Rows are lists inside group tabs. Normal and compact rows keep the same cells at the same x positions (RC-04). The maximised layout puts the list on the left, a detail pane and rail on the right, and the Activity bar below. Compact controls have a 24 px minimum height.
+Rows are lists inside group tabs. A full row leads with a 28 px tile showing its kind (a file icon in the script tag's colour, a workflow icon in the pipeline colour) and ends its first line with the outcome in a fixed slot, so outcomes line up (RC-37). Normal and compact rows keep the same cells at the same x positions (RC-04). The maximised layout puts the list on the left, a detail pane and rail on the right, and the Activity bar below. Compact controls have a 24 px minimum height.
 
 ## Elevation & Depth
 
@@ -90,7 +91,7 @@ None: cards are flat with a 1 px `border`; hover changes the background.
 
 ## Shapes
 
-`sm` (3 px) on buttons, `md` (4 px) on cards and inputs, `pill` (16 px) on the Run button.
+`sm` (3 px) on buttons, `md` (4 px) on inputs and the quiet buttons' hover box, `lg` (6 px) on a section's panel, its first and last rows and a row's kind tile, `pill` (16 px) on the Run button.
 
 ## Components
 
@@ -104,6 +105,7 @@ Run button, row (normal, compact, favourite chip), group tab, output panel, Quic
 - Don't hardcode a hex value in `ryos/qtui/*`.
 - Don't move the Run button when hover controls appear (RC-03).
 - Don't draw an empty outcome slot as an empty box (RC-05).
+- Don't fill a row's idle Run: it fills under the pointer and on the keyboard's row; Retry, Stop and a favourite chip's Run stay filled (RC-37).
 
 ## Platforms
 

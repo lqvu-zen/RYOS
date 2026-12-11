@@ -94,6 +94,10 @@ SHAPES: dict[str, str] = {
               '<circle cx="14.7" cy="13" r="1.1" fill="{c}"/>'),
     "settings": ('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/>'
                  '<circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'),
+    "file-code": ('<path d="M14 2.5H6.5a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V8z"/>'
+                  '<path d="M14 2.5V8h5.5"/><path d="m10 12.5-2 2 2 2"/><path d="m14 16.5 2-2-2-2"/>'),
+    "workflow": ('<rect x="3" y="3" width="8" height="8" rx="2"/>'
+                 '<path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>'),
 }
 
 _SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '

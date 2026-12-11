@@ -54,7 +54,7 @@ and the test that guards it, or **untested**.
 
 | Behaviour | Surfaces | Guarded by |
 | --- | --- | --- |
-| **RC-01** A row shows its name, kind tag (PYTHON, BATCH, PIPELINE...), file or steps, how the last run went and the Run button. | N C F D · Sc P | `test_ryos::TestCardSecondLine::test_path_is_relative_inside_the_base_folder`, `test_ryos::TestCardSecondLine::test_steps_summary`, `qt_smoke::check_cards` |
+| **RC-01** A row shows its name, its kind (a tile with the kind's icon on a full row, the kind tag on a compact row), file or steps, how the last run went and the Run button. | N C F D · Sc P | `test_ryos::TestCardSecondLine::test_path_is_relative_inside_the_base_folder`, `test_ryos::TestCardSecondLine::test_steps_summary`, `qt_smoke::check_cards` |
 | **RC-02** The last run's time reads to the minute. | N D · Sc P | `test_ryos::TestCardSecondLine::test_last_run_to_the_minute` |
 | **RC-03** Edit, Run-with and the star appear when you point at a row; Run does not move when they appear; the gold star of a favourite is always shown. | N · Sc P | `qt_smoke::check_cards` (N only for the hover part) |
 | **RC-04** Columns line up: every row has the same cells at the same x, Scripts and Pipelines alike (#3, #7). | N C · Sc P | `qt_smoke::check_cards` (loops N and C) |
@@ -90,6 +90,7 @@ and the test that guards it, or **untested**.
 | **RC-34** A row's preset chip shows the preset Run will use and lets you choose another from a menu. | N F · Sc | `qt_smoke::check_strip_and_preset` |
 | **RC-35** The pane's Edit, Run, star and three dots do exactly what the row's own buttons do. | D · Sc P | `qt_smoke::check_maximised_layout` (Run and Retry), `qt_smoke::check_maximised_edit_returns` (Edit and three dots, #33, #35), `qt_smoke::check_pane_star_and_schedule` (star and Schedule, against the row's own star; N C rows) |
 | **RC-36** A group name with "&" shows the "&" on its tab and in menus naming the group. | W | `qt_smoke::check_ampersands_show` |
+| **RC-37** A full row leads with a kind tile named for its kind, and its outcome ends the first line in a slot that ends at the same x on every row. Run is an outlined circle until the pointer or the keyboard is on the row, then filled; Retry and a favourite chip's Run stay filled. | N C F · Sc P | `qt_smoke::check_quiet_run_and_kind_tile` |
 
 ## 2. Favourites
 
