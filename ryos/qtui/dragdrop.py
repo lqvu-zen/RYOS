@@ -143,6 +143,7 @@ class CardList(QWidget):
             self.layout_.insertWidget(self.layout_.count() - 1, card)
         # Rows are split by a hairline under each; the last row's would sit
         # on the panel's own edge and draw it twice.
+        card.setProperty("first", not self._cards)
         if self._cards:
             _set_last(self._cards[-1], False)
         _set_last(card, True)

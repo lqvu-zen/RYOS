@@ -7214,6 +7214,75 @@ def _real_log_state():
     return (st.st_size, st.st_mtime_ns)
 
 
+def check_quiet_run_and_kind_tile(app):
+    """A full row leads with its kind as a tile, ends its first line with the
+    outcome in a slot that lines up down the list, and keeps Run quiet until
+    the pointer or the keyboard is on it. Retry and a chip's Run stay filled."""
+    from PySide6.QtCore import QPoint
+
+    from ryos.qtui.cards import KIND_TILE, PipelineCard, ScriptCard
+    from ryos.qtui.stylesheet import stylesheet as _sheet
+    from ryos.themes import REFERENCE
+
+    pal = REFERENCE["light"]
+    sheet = _sheet(pal)
+    ok = ScriptCard(script_id=1, name="ok", path="C:/x/ok.py", palette=pal,
+                    last_status="ok")
+    failed = ScriptCard(script_id=2, name="failed", path="C:/x/f.bat", palette=pal,
+                        last_status="error")
+    never = PipelineCard(pipeline_id=3, name="never", step_count=2, palette=pal)
+    compact = ScriptCard(script_id=4, name="compact", path="C:/x/c.py", palette=pal,
+                         compact=True)
+    chip = ScriptCard(script_id=5, name="chip", path="C:/x/c.py", palette=pal,
+                      chip=True, is_favorite=True)
+    cards = (ok, failed, never, compact, chip)
+    for c in cards:
+        c.setStyleSheet(sheet)
+        c.resize(520, 60)
+        c.show()
+    app.processEvents()
+
+    for c, kind in ((ok, "Python"), (failed, "Batch"), (never, "Pipeline")):
+        tile = c.kind_tile
+        if tile is None or not tile.isVisible():
+            PROBLEMS.append(f"{c._name}: a full row has no kind tile")
+        elif tile.width() != KIND_TILE or tile.accessibleName() != kind:
+            PROBLEMS.append(f"{c._name}: kind tile {tile.width()}px named "
+                            f"{tile.accessibleName()!r}, want {KIND_TILE}px {kind!r}")
+    if compact.kind_tile is not None:
+        PROBLEMS.append("a compact row grew a kind tile")
+
+    slots = {c._name: c._result_slot.mapTo(c, QPoint(c._result_slot.width(), 0)).x()
+             for c in (ok, failed, never)}
+    if len(set(slots.values())) != 1:
+        PROBLEMS.append(f"the outcome slots end at different x: {slots}")
+
+    if not ok.run_button.property("quiet") or not never.run_button.property("quiet"):
+        PROBLEMS.append("an idle row's Run is filled before the pointer came")
+    if not compact.run_button.property("quiet"):
+        PROBLEMS.append("an idle compact row's Run is filled")
+    if failed.run_button.property("quiet"):
+        PROBLEMS.append("Retry went quiet: a failed row must keep it filled")
+    if chip.run_button.property("quiet"):
+        PROBLEMS.append("a favourite chip's Run went quiet")
+    ok.set_hovered(True)
+    app.processEvents()
+    if ok.run_button.property("quiet"):
+        PROBLEMS.append("Run stayed quiet under the pointer")
+    ok.set_hovered(False)
+    ok._set_keyboard_focus(True)
+    app.processEvents()
+    if ok.run_button.property("quiet"):
+        PROBLEMS.append("Run stayed quiet on the keyboard's row")
+    ok._set_keyboard_focus(False)
+    app.processEvents()
+    if not ok.run_button.property("quiet"):
+        PROBLEMS.append("Run stayed filled after the pointer and keyboard left")
+    for c in cards:
+        c.hide()
+        c.deleteLater()
+
+
 def check_pill_corners(app):
     """#11: every tab pill keeps its rounded corners. Qt draws a square box,
     not a clamped curve, when border-radius is more than half the pill's
@@ -8354,6 +8423,7 @@ def main() -> int:
     check_scrolling_label(app)
     check_tooltip_is_native(app)
     check_cards(app)
+    check_quiet_run_and_kind_tile(app)
     check_pill_corners(app)
     check_options_form(app)
     check_script_dialog(app)

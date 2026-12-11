@@ -36,6 +36,7 @@ from ..interpreter import _script_tag
 from ..themes import _readable_on, ink_on
 from . import icons
 from .icons import IconButton, IconLabel
+from .stylesheet import drawn_colors
 from .widgets import ElidedLabel, ScrollingLabel, literal, set_tooltip
 
 # The button columns every card carries, so a mixed list lines up. The
@@ -46,15 +47,18 @@ from .widgets import ElidedLabel, ScrollingLabel, literal, set_tooltip
 BUTTON_WIDTH = 32
 #: The longest a chip's name gets before it is shortened with an ellipsis.
 CHIP_NAME_WIDTH = 170
+KIND_TILE = 28
+KIND_TILE_RADIUS = 6
 
 
 class _CardBase(QFrame):
     """Shared chrome: object names, the button strip, and the size policy.
 
     A card is one row of its section's panel: no box of its own, a hairline
-    under it, and a strip of the accent down its left edge. Its words are
-    coloured text rather than filled chips, and its buttons are quiet glyphs
-    beside a round Run -- the one filled thing on the row.
+    under it. A full row leads with a tile showing its kind, and ends its
+    first line with the outcome in a slot of fixed width, so outcomes line
+    up down the list. Its buttons are quiet glyphs, and so is Run until the pointer or
+    the keyboard is on the row; a Retry or a Stop stays filled.
     """
 
     #: A click on the card itself, not on one of its buttons.
@@ -72,6 +76,7 @@ class _CardBase(QFrame):
         self._compact = compact or chip
         self._size = size
         self._hover_only: list[QWidget] = []
+        self._hovered = False
         self._focus_edge = QColor(palette.get("accent", "#3a7bd5"))
         self.setObjectName("card")
         # The row is the list's keyboard stop (its buttons are not): arrows
@@ -105,6 +110,18 @@ class _CardBase(QFrame):
         label.setStyleSheet(f"color: {self._ink(color)}; font-size: 8pt;"
                             f" font-weight: 700; letter-spacing: 0.4px;")
         return label
+
+    def _kind_tile(self, shape: str, kind: str, color: str, fill: str) -> QLabel:
+        """The kind of a full row, as an icon on a small rounded tile."""
+        tile = QLabel()
+        tile.setObjectName("kindTile")
+        tile.setFixedSize(KIND_TILE, KIND_TILE)
+        tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        tile.setPixmap(icons.pixmap(shape, _readable_on(color, (fill,)), 16))
+        tile.setStyleSheet(f"background: {fill}; border-radius: {KIND_TILE_RADIUS}px;")
+        tile.setAccessibleName(kind)
+        set_tooltip(tile, kind)
+        return tile
 
     def _name_label(self, name: str, label_color: str | None) -> QWidget:
         """The name: scrolling when a row cuts it short; on a chip, shortened
@@ -215,6 +232,7 @@ class _CardBase(QFrame):
             self.style().unpolish(self)
             self.style().polish(self)
             self.update()
+            self._restyle_run()
 
     # The outline's colour, set by the stylesheet (``qproperty-focusEdge``) so
     # it follows a theme change like every other colour.
@@ -259,6 +277,13 @@ class _CardBase(QFrame):
         stays either way, so the name and Run never move."""
         for w in self._hover_only:
             w.setVisible(on)
+        self._hovered = on
+        self._restyle_run()
+
+    def _restyle_run(self) -> None:
+        button = getattr(self, "run_button", None)
+        if button is not None:
+            self._style_run_button(button, self._last_status)
 
     def _wait_for_hover(self, *widgets: QWidget) -> None:
         for w in widgets:
@@ -296,11 +321,14 @@ class _CardBase(QFrame):
         w.setObjectName("cardSpacer")
         return w
 
+    def _run_diameter(self) -> int:
+        return (cardstyle.CHIP_RUN_DIAMETER if self._chip
+                else cardstyle.RUN_DIAMETER[self._compact])
+
     def _run_button(self, last_status: str | None) -> QPushButton:
         """The Run button, which becomes Retry after a failure: a circle,
         smaller on a compact row, smaller still on a chip."""
-        side = (cardstyle.CHIP_RUN_DIAMETER if self._chip
-                else cardstyle.RUN_DIAMETER[self._compact])
+        side = self._run_diameter()
         b = self._button("play", "", object_name="run", size=max(10, side * 7 // 16))
         b.setFixedSize(side, side)
         self._style_run_button(b, last_status)
@@ -382,7 +410,7 @@ class _CardBase(QFrame):
         kind tag before it lines up down the list whatever each row's
         outcome (issue #10)."""
         self._result_slot: QWidget | None = None
-        if self._compact and not self._chip:
+        if not self._chip:
             probe = self._status_chip("retrying")
             probe.ensurePolished()
             width = probe.sizeHint().width()
@@ -393,11 +421,17 @@ class _CardBase(QFrame):
             slot = QHBoxLayout(self._result_slot)
             slot.setContentsMargins(0, 0, 0, 0)
             slot.setSpacing(0)
+            if not self._compact:
+                slot.addStretch(1)
             header.addWidget(self._result_slot)
         self.status_chip = self._status_chip(status)
         if self.status_chip is not None:
             (header if self._result_slot is None
              else self._result_slot.layout()).addWidget(self.status_chip)
+
+    def _run_is_quiet(self, spec: cardstyle.RunButton) -> bool:
+        return (spec.state == cardstyle.RUN and not self._chip
+                and not self._hovered and not self.property("kbfocus"))
 
     def _style_run_button(self, b: QPushButton, last_status: str | None) -> None:
         spec = cardstyle.run_button(last_status, getattr(self, "_own_run", False))
@@ -406,6 +440,12 @@ class _CardBase(QFrame):
         # The icon in the fill's own ink, and in the hover fill's under the
         # pointer -- the retry red and its dark hover need different inks.
         fg = ink_on(c[spec.fg_key]) if spec.is_stop else c[spec.fg_key]
+        quiet = self._run_is_quiet(spec)
+        drawn = drawn_colors(c)
+        fill = "transparent" if quiet else c[spec.bg_key]
+        if quiet:
+            fg = drawn["muted_fg"]
+        b.setProperty("quiet", quiet)
         b.set_colors(fg, ink_on(c[spec.hover_fg_key]))
         set_tooltip(b, spec.tooltip)
         # The tooltip explains; the name is the action.
@@ -417,12 +457,13 @@ class _CardBase(QFrame):
         # is here too: it is half the diameter, which only the card knows.
         # So is the size: a stylesheet's min-height replaces setFixedSize's,
         # and the layout then squeezed the circle flat.
-        side = b.width()
+        side = self._run_diameter()
+        inner = side - 2 if quiet else side
         b.setStyleSheet(
-            f"QPushButton#run {{ background: {c[spec.bg_key]};"
+            f"QPushButton#run {{ background: {fill};"
             f" color: {fg}; border-radius: {side // 2}px;"
-            f" min-width: {side}px; max-width: {side}px;"
-            f" min-height: {side}px; max-height: {side}px; }}"
+            f" min-width: {inner}px; max-width: {inner}px;"
+            f" min-height: {inner}px; max-height: {inner}px; }}"
             f"QPushButton#run:hover {{ background: {c[spec.hover_key]};"
             f" color: {ink_on(c[spec.hover_fg_key])}; }}"
             # Keyboard focus: a ring in the text colour, on any fill.
@@ -519,8 +560,13 @@ class ScriptCard(_CardBase):
         # The kind leads a full row, as a heading; on a compact row it
         # trails the name, which is what the eye looks for in a list.
         tag = self._tag(tag_text, tag_bg, "scriptTag")
+        self.kind_tile: QLabel | None = None
         if not compact:
-            header.addWidget(tag)
+            tag.setParent(self)
+            tag.hide()
+            self.kind_tile = self._kind_tile("file-code", tag_text, tag_bg,
+                                             palette["accent_wash"])
+            self._row.addWidget(self.kind_tile)
         shown = cardstyle.badges_for(badges, compact=compact, chip=chip)
         if not compact:
             self._tag_badges(header, shown)
@@ -666,13 +712,18 @@ class PipelineCard(_CardBase):
         header.setSpacing(8)
         accent = palette.get("pipe_accent", palette["accent"])
         tag = self._tag("PIPE" if compact else "PIPELINE", accent, "pipeTag")
+        self.kind_tile: QLabel | None = None
         if chip:
             # A favourite pill has no room for a word: the drawn bolt says
             # "pipeline", in the pipeline colour.
             header.addWidget(IconLabel("bolt", role="pipe", size=12, palette=palette))
             tag.hide()
         elif not compact:
-            header.addWidget(tag)
+            tag.setParent(self)
+            tag.hide()
+            self.kind_tile = self._kind_tile("workflow", "Pipeline", accent,
+                                             drawn_colors(palette)["pipe_wash"])
+            self._row.addWidget(self.kind_tile)
         shown = cardstyle.badges_for(badges, compact=compact, chip=chip)
         if not compact:
             self._tag_badges(header, shown)

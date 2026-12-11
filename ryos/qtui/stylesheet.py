@@ -121,6 +121,7 @@ def drawn_colors(c: dict) -> dict:
         # The outline of the row the keyboard is on: the accent, shaded until
         # it shows against the row's wash inside and the rows around it.
         "focus_edge": _edge(c["accent"], c["accent_wash"], c["card_bg"], floor=GLYPH_MIN),
+        "run_ring": _edge(c["border"], c["card_bg"], c["card_hover"], floor=GLYPH_MIN),
         # The running count on the rail's Activity button, on the running colour.
         "badge_fg": ink_on(c["running"]),
     }
@@ -165,6 +166,7 @@ DRAWN_PAIRS = (
     ("control_edge", ("bg", "card_bg"), EDGE_MIN),
     ("focus_edge", ("accent_wash", "card_bg"), GLYPH_MIN),
     ("badge_fg", ("running",), TEXT_MIN),
+    ("run_ring", ("card_bg", "card_hover"), GLYPH_MIN),
 )
 
 
@@ -248,7 +250,7 @@ QMainWindow, QDialog {{ background: {c['bg']}; }}
 QWidget#sectionPanel {{
     background: {c['card_bg']};
     border: 1px solid {c['border']};
-    border-radius: 4px;
+    border-radius: 6px;
 }}
 QFrame#card {{
     background: transparent;
@@ -257,13 +259,11 @@ QFrame#card {{
     border-radius: 0;
 }}
 QFrame#card[last="true"] {{ border-bottom: none; }}
+QFrame#card[first="true"] {{ border-top-left-radius: 5px; border-top-right-radius: 5px; }}
+QFrame#card[last="true"] {{ border-bottom-left-radius: 5px; border-bottom-right-radius: 5px; }}
 QFrame#card:hover {{ background: {c['card_hover']}; }}
-/* The coloured edge Tk cards have: the accent for a script, the pipeline
-   accent for a pipeline, so the two kinds tell apart at a glance. */
-QFrame#card {{ border-left: 3px solid {c['accent']}; }}
-QFrame#card[kind="pipeline"] {{ border-left: 3px solid {c.get('pipe_accent', c['accent'])}; }}
 /* A favourite is a chip in the strip above the lists: a pill of its own,
-   not a row of a panel. After the edge rules above, which it replaces. */
+   not a row of a panel. After the row rules above, which it replaces. */
 QWidget#sectionPanel[flow="true"] {{ background: transparent; border: none; }}
 QFrame#card[chip="true"] {{
     background: {c['card_bg']};
@@ -338,6 +338,7 @@ QFrame#card QPushButton {{
 }}
 QFrame#card QPushButton:hover {{ background: {c['accent_wash']}; }}
 QFrame#card QPushButton#run {{ padding: 0; }}
+QFrame#card QPushButton#run[quiet="true"] {{ border: 1px solid {d['run_ring']}; }}
 QFrame#card[compact="true"] QPushButton {{ min-height: 24px; }}
 /* The preset Run will pass, on a row's second line: a word to click, not
    a drop-down box. */

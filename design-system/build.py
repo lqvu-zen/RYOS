@@ -194,6 +194,7 @@ DRAWN_USAGE: list[tuple[str, str]] = [
     ("pill_edge", "An unchosen pill's 1px outline (group, detail, Options and output tabs): the only thing that says it is a button, so held to 3:1 on the window and the hover fill. The chosen pill's edge is its own fill."),
     ("control_edge", "The 1px outline of fields, neutral buttons, the group picker and preset pills -- in Light the fills alone are 1.01:1 to the window."),
     ("focus_edge", "The 2px outline round the row the keyboard is on (and a focused chip's edge): the accent, shaded to 3:1 against the row's wash and the rows around it."),
+    ("run_ring", "The outline of an idle Run on a row the pointer and the keyboard are not on: the hairline, shaded to 3:1 against the row and the hovered row, since it is the only thing that says the circle is a button."),
     ("badge_fg", "The running count on the rail's Activity button, on the running fill."),
 ]
 
@@ -370,7 +371,8 @@ def build_tokens() -> dict:
                      "press on their own are pills. No shadows; separation comes from a "
                      "hairline, a fill or the rail."),
             "tokens": [
-                {"name": "radius-card", "value": "4px", "usage": "A section's panel (its rows share it), the update banner, the quiet buttons' hover box."},
+                {"name": "radius-panel", "value": "6px", "usage": "A section's panel; its first and last rows round their outer corners with it (5px, inside the hairline), and so does a row's kind tile."},
+                {"name": "radius-card", "value": "4px", "usage": "The update banner, the quiet buttons' hover box."},
                 {"name": "radius-control", "value": "3px", "usage": "Text fields, drop-downs, spin boxes, dialog buttons."},
                 {"name": "radius-pill", "value": "50%", "usage": "Half the height: group pills, output tab pills, favourite chips, preset chips -- and Run, a circle."},
                 {"name": "radius-none", "value": "0", "usage": "The header bar, section headings, rows inside a panel, the output panel."},
