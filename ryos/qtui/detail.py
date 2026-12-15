@@ -14,6 +14,7 @@ handed back to the list's splitter when it is off; the History tab holds a
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Callable
 
 from PySide6.QtCore import QPoint, Qt
@@ -65,6 +66,7 @@ class DetailPane(QWidget):
                  last_run: Callable[[str, int], object] | None = None,
                  can_open_output: Callable[[str, int], bool] | None = None,
                  open_output: Callable[[str, int], None] | None = None,
+                 running_job: Callable[[str, int], object | None] | None = None,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("detailPane")
@@ -78,6 +80,7 @@ class DetailPane(QWidget):
         self._last_run = last_run or (lambda _k, _i: None)
         self._can_open_output = can_open_output or (lambda _k, _i: False)
         self._open_output = open_output or (lambda _k, _i: None)
+        self._running_job = running_job or (lambda _k, _i: None)
         self.history_view = None
         self.card = None
         self.kind: str | None = None
@@ -115,6 +118,10 @@ class DetailPane(QWidget):
         self.sub = ElidedLabel("")
         self.sub.setObjectName("cardPath")
         titles.addWidget(self.sub)
+        self.live = ElidedLabel("")
+        self.live.setObjectName("cardPath")
+        self.live.setVisible(False)
+        titles.addWidget(self.live)
         head.addLayout(titles, 1)
         self.star = IconButton("star", size=18, palette=palette)
         self.star.setObjectName("detailStar")
@@ -351,6 +358,7 @@ class DetailPane(QWidget):
         self.star.style().unpolish(self.star)
         self.star.style().polish(self.star)
         self.sub.setText(detail.subtitle(self.kind, self.rec, len(self._steps)))
+        self._fill_live()
         self._fill_facts(detail.pipeline_facts(self.rec)
                          if self.kind == cardmenu.PIPELINE
                          else detail.script_facts(self.rec))
@@ -361,6 +369,26 @@ class DetailPane(QWidget):
         self._fill_last_run()
         if self.kind == cardmenu.PIPELINE:
             self._fill_steps()
+
+    def _own_job(self):
+        if self.kind is None:
+            return None
+        return self._running_job(self.kind, int(self.rec.get("id", 0)))
+
+    def _fill_live(self) -> None:
+        job = self._own_job()
+        self.live.setVisible(job is not None)
+        if job is not None:
+            self.live.setText(self._live_text(job))
+
+    def _live_text(self, job) -> str:
+        return detail.running_line(job.start_time, datetime.now(),
+                                   getattr(job, "usual_seconds", None))
+
+    def tick_running(self) -> None:
+        job = self._own_job()
+        if job is not None and self.live.isVisibleTo(self):
+            self.live.setText(self._live_text(job))
 
     def _fill_chips(self) -> None:
         """The script's presets as cards: pick one -- what Run passes -- or

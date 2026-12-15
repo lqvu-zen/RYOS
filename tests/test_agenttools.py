@@ -10,12 +10,13 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ryos.agenttools import MAX_LINE, MAX_PAGE, AgentError, AgentTools  # noqa: E402
-from ryos.db import SOURCE_AGENT, ScriptDB  # noqa: E402
+from ryos.db import RUN_SCRIPT, SOURCE_AGENT, ScriptDB  # noqa: E402
 
 
 class _Base(unittest.TestCase):
@@ -133,6 +134,32 @@ class TestRunning(_Base):
         run_id = self.tools.run_script("slow")["run_id"]
         self.tools.stop_run(run_id)
         self.assertEqual(self.finish(run_id)["status"], "stopped")
+
+    def _seed(self, sid, *runs):
+        start = datetime(2026, 1, 1, 10, 0, 0)
+        for status, secs in runs:
+            self.db.record_run(RUN_SCRIPT, name="x", script_id=sid, started_at=start,
+                               finished_at=start + timedelta(seconds=secs),
+                               status=status, exit_code=0)
+
+    def test_get_run_gives_the_usual_duration(self):
+        sid = self.script("slow", "import time\ntime.sleep(60)\n")
+        self._seed(sid, ("ok", 10), ("ok", 20), ("ok", 30))
+        run_id = self.tools.run_script("slow")["run_id"]
+        got = self.tools.get_run(run_id)
+        self.assertEqual(got["usual_seconds"], 20)
+        self.assertTrue(got["time_left"].endswith("left"))
+        self.tools.stop_run(run_id)
+        done = self.finish(run_id)
+        self.assertEqual(done["usual_seconds"], 20)
+        self.assertIsNone(done["time_left"])
+
+    def test_no_usual_duration_before_three_successful_runs(self):
+        sid = self.script("quick", "print('x')\n")
+        self._seed(sid, ("ok", 10), ("ok", 20), ("error", 5), ("stopped", 5))
+        done = self.finish(self.tools.run_script("quick")["run_id"])
+        self.assertIsNone(done["usual_seconds"])
+        self.assertIsNone(done["time_left"])
 
     def test_not_twice_at_once(self):
         self.script("slow", "import time\ntime.sleep(60)\n")

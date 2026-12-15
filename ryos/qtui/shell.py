@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QTabBar,
                                QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import activity, basefolder, bugreport, buildinfo, suggestion
+from .. import activity, basefolder, bugreport, buildinfo, estimate, suggestion
 from .. import (__version__, cardmenu, cardstyle, configio, detail, grouping,
                manage, notifications, outputpanel, pipelinesteps, screens, scriptform,
                search, sections, selection, selfupdate, swap, traypolicy, updates)
@@ -476,6 +476,7 @@ class MainWindow(QMainWindow):
         # The list over the output; and, maximised, the detail pane beside
         # them, which the output panel moves into (`set_workspace`).
         self.workspace = False
+        self._next_up = None
         self._selected: tuple | None = None
         self.splitter = QSplitter(Qt.Orientation.Vertical)
         self.splitter.addWidget(self._build_top())
@@ -491,7 +492,8 @@ class MainWindow(QMainWindow):
             step_statuses=self._script_statuses,
             last_run=self._last_run_of,
             can_open_output=lambda kind, item_id: self._output_of(kind, item_id) is not None,
-            open_output=self._open_output_of)
+            open_output=self._open_output_of,
+            running_job=self._own_job_of)
         self.outer = QSplitter(Qt.Orientation.Horizontal)
         self.outer.setObjectName("outerSplit")
         self.outer.addWidget(self.splitter)
@@ -547,6 +549,7 @@ class MainWindow(QMainWindow):
         self.bug_button.clicked.connect(self.report_bug)
         self.statusBar().addPermanentWidget(self.bug_button)
         self.running.changed.connect(lambda _n: self.refresh_activity())
+        self.running.ticked.connect(self._tick_running)
         self._build_menu()
         # Files dropped anywhere on the window become scripts, as in Tk.
         self.setAcceptDrops(True)
@@ -2230,8 +2233,42 @@ class MainWindow(QMainWindow):
 
     def _sync_tray(self) -> None:
         if self._tray is not None and self._bridge is not None:
-            self._tray.set_jobs([(j.job_id, j.name)
-                                 for j in self._bridge.registry.all()])
+            from datetime import datetime
+            now = datetime.now()
+            jobs = self._bridge.registry.all()
+            self._tray.set_jobs(
+                [(j.job_id, j.name) for j in jobs],
+                notes={j.job_id: estimate.time_left(
+                    j.usual_seconds, (now - j.start_time).total_seconds())
+                    for j in jobs})
+
+    def _own_job_of(self, kind: str, item_id: int):
+        if self._bridge is None:
+            return None
+        for job in self._bridge.registry.all():
+            if kind == cardmenu.PIPELINE:
+                if job.kind == "pipeline" and job.pipeline_id == item_id:
+                    return job
+            elif job.kind != "pipeline" and job.script_id == item_id:
+                return job
+        return None
+
+    def _status_line(self) -> str:
+        left = ""
+        if self._bridge is not None:
+            jobs = self._bridge.registry.all()
+            if len(jobs) == 1:
+                from datetime import datetime
+                left = estimate.time_left(
+                    jobs[0].usual_seconds,
+                    (datetime.now() - jobs[0].start_time).total_seconds())
+        return activity.summary(self.running.count, self._next_up, left)
+
+    def _tick_running(self) -> None:
+        if self.workspace:
+            self.activity_status.setText(self._status_line())
+            self.detail.tick_running()
+        self._sync_tray()
 
     def _run_dialog(self, dlg) -> object:
         from ..logger import get_logger
@@ -3413,7 +3450,8 @@ class MainWindow(QMainWindow):
         recent = activity.recent(self._db.list_runs(limit=60), now)
         if self.activity_shown:
             self.activity.show_entries(up, recent)
-        self.activity_status.setText(activity.summary(count, up[0] if up else None))
+        self._next_up = up[0] if up else None
+        self.activity_status.setText(self._status_line())
 
     def _open_from_activity(self, kind: str, item_id: int, tab: str) -> None:
         """Show an item from the Activity bar: its group, its row, its tab."""

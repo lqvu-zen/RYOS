@@ -27,6 +27,7 @@ class Tray(QObject):
         super().__init__(parent)
         self._base_title = title or f"RYOS v{__version__}"
         self._jobs: list[tuple[int, str]] = []
+        self._notes: dict[int, str] = {}
         self.icon = QSystemTrayIcon(icon, self)
         self.menu = QMenu()
         self.icon.setContextMenu(self.menu)
@@ -44,23 +45,38 @@ class Tray(QObject):
     def stop(self) -> None:
         self.icon.hide()
         self._jobs = []
+        self._notes = {}
         self._rebuild()
 
-    def set_jobs(self, jobs) -> None:
-        """Replace the running-job snapshot: ``(job_id, label)`` pairs."""
+    def set_jobs(self, jobs, notes: dict[int, str] | None = None) -> None:
+        """Replace the running-job snapshot: ``(job_id, label)`` pairs, and
+        each job's note (its time left) by id."""
         jobs = [(int(jid), str(label)) for jid, label in jobs]
-        if jobs == self._jobs:
-            return
+        notes = dict(notes or {})
+        changed = jobs != self._jobs
         self._jobs = jobs
-        self._rebuild()
+        if changed:
+            self._rebuild_menu()
+        if changed or notes != self._notes:
+            self._notes = notes
+            self._retitle()
 
     @property
     def tooltip(self) -> str:
         return self.icon.toolTip()
 
     def _rebuild(self) -> None:
-        self.icon.setToolTip(traypolicy.tray_title(
-            [label for _, label in self._jobs], self._base_title))
+        self._rebuild_menu()
+        self._retitle()
+
+    def _retitle(self) -> None:
+        title = traypolicy.tray_title(
+            [label for _, label in self._jobs], self._base_title,
+            [self._notes.get(jid, "") for jid, _ in self._jobs])
+        if title != self.icon.toolTip():
+            self.icon.setToolTip(title)
+
+    def _rebuild_menu(self) -> None:
         self.menu.clear()
         for entry in traypolicy.tray_menu(self._jobs):
             if entry.key is None:

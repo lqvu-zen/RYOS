@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import threading
 import time
+from datetime import datetime
 from typing import Callable
 
+from . import estimate
 from .db import SOURCE_AGENT, ScriptDB
 from .headless import (PIPELINE, SCRIPT, HeadlessError, HeadlessRunner, Run, Target,
                        resolve)
@@ -122,6 +124,11 @@ class AgentTools:
     # -- running -------------------------------------------------------------
     def _summary(self, run: Run) -> dict:
         finished = run.finished_at
+        usual = run.usual_seconds
+        left = None
+        if usual is not None and not run.done:
+            elapsed = (datetime.now() - run.started_at).total_seconds()
+            left = estimate.time_left(usual, elapsed)
         return {
             "run_id": run.job_id, "kind": run.target.kind, "ref": run.target.ref,
             "status": run.status, "done": run.done, "exit_code": run.exit_code,
@@ -131,6 +138,8 @@ class AgentTools:
                                  if finished else None),
             "total_lines": run.total,
             "failed_by": run.failed_by,
+            "usual_seconds": None if usual is None else round(usual),
+            "time_left": left,
         }
 
     def _keep_bounded(self) -> None:

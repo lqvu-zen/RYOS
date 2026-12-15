@@ -28,7 +28,7 @@ def _ellipsize(text: str, limit: int) -> str:
     return text[:limit - 1].rstrip() + "…"
 
 
-def tray_title(job_names, base: str) -> str:
+def tray_title(job_names, base: str, notes=()) -> str:
     """Tooltip text for a set of running jobs. Pure; `base` is the idle text.
 
     One job shows its full label (that is the interesting case when you are
@@ -36,10 +36,16 @@ def tray_title(job_names, base: str) -> str:
     128-character cap would truncate them into uselessness otherwise.
     """
     job_names = list(job_names)
+    notes = list(notes) + [""] * (len(job_names) - len(notes))
     if not job_names:
         return _ellipsize(base, TIP_MAX)
     if len(job_names) == 1:
-        return _ellipsize(f"{base} — {job_names[0]}", TIP_MAX)
+        if not notes[0]:
+            return _ellipsize(f"{base} — {job_names[0]}", TIP_MAX)
+        tail = f" ({notes[0]})"
+        room = max(1, TIP_MAX - len(f"{base} — ") - len(tail))
+        return _ellipsize(f"{base} — {_ellipsize(job_names[0], room)}{tail}", TIP_MAX)
+    job_names = [f"{n} ({note})" if note else n for n, note in zip(job_names, notes)]
     return _ellipsize(
         f"{base} — {len(job_names)} running: " + ", ".join(job_names), TIP_MAX)
 

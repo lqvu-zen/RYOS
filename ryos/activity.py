@@ -125,11 +125,11 @@ def badge(running: int) -> str:
     return str(running) if running < 10 else "9+"
 
 
-def summary(running: int, next_entry: Entry | None) -> str:
+def summary(running: int, next_entry: Entry | None, left: str = "") -> str:
     """The status bar's right-hand line: "1 running  ·  next: Backup, Today 08:00"."""
     parts = []
     if running:
-        parts.append(f"{running} running")
+        parts.append(f"{running} running, {left}" if left else f"{running} running")
     if next_entry is not None:
         when = next_entry.meta.split("  ·  ")[0]
         parts.append(f"next: {next_entry.name}, {when}")

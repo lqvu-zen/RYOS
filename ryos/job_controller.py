@@ -261,6 +261,7 @@ class JobController:
         pipeline_queue=None,
         pipeline_total: int = 0,
         trigger: str = SOURCE_MANUAL,
+        usual_seconds: float | None = None,
     ) -> Job:
         """Allocate, construct, and register a job; fire on_started; return it."""
         job_id = self._registry.new_id()
@@ -271,6 +272,7 @@ class JobController:
             pipeline_queue=pipeline_queue if pipeline_queue is not None else [],
             pipeline_total=pipeline_total,
             trigger=trigger,
+            usual_seconds=usual_seconds,
         )
         self._registry.add(job)
         self._on_started(job)

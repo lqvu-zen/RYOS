@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from . import activity, basefolder, cardstyle, history, pipelinesteps
+from . import activity, basefolder, cardstyle, estimate, history, jobs, pipelinesteps
 
 #: What the pane shows before anything is chosen.
 EMPTY = "Choose a script or pipeline on the left to see it here."
@@ -191,6 +191,14 @@ def step_cards(steps, statuses: dict) -> list[StepCard]:
                               statuses.get(step[1]),
                               pipelinesteps.runs_with_previous(step), tuple(notes)))
     return cards
+
+
+def running_line(start, now, usual) -> str:
+    """The pane's live line: "Running since 14:03:09  ·  1m 05s  ·  usually
+    12 min  ·  about 4 min left"."""
+    line = f"Running since {jobs.format_elapsed(start, now)}"
+    extra = estimate.describe(usual, (now - start).total_seconds())
+    return f"{line}  ·  {extra}" if extra else line
 
 
 def last_run_lines(row, now) -> tuple[str, str] | None:

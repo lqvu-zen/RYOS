@@ -13,11 +13,13 @@ import tempfile
 import time
 import unittest
 from collections import deque
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ryos.db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_STEP, SOURCE_AGENT,  # noqa: E402
+from ryos.db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,  # noqa: E402
+                     SOURCE_AGENT,
                      SOURCE_CLI, ScriptDB)
 from ryos.headless import (MAX_LINES, PIPELINE, SCRIPT, TIMEOUT,  # noqa: E402
                            HeadlessError, HeadlessRunner, Run, Target, resolve)
@@ -65,6 +67,13 @@ class _Base(unittest.TestCase):
     def target(self, kind, item_id):
         return resolve(self.db, kind, f"#{item_id}")
 
+    def seed_runs(self, sid, statuses_and_seconds):
+        start = datetime(2026, 1, 1, 10, 0, 0)
+        for status, secs in statuses_and_seconds:
+            self.db.record_run(RUN_SCRIPT, name="x", script_id=sid, started_at=start,
+                               finished_at=start + timedelta(seconds=secs),
+                               status=status, exit_code=0)
+
 
 class TestResolve(_Base):
     def setUp(self):
@@ -102,6 +111,21 @@ class TestRunningAScript(_Base):
         self.assertEqual(list(run.lines)[:2], ["one", "two"])
         self.assertIn("exit code 0", run.tail(1)[0])
         self.assertIsNotNone(run.finished_at)
+
+    def test_a_run_carries_the_usual_duration_from_history(self):
+        sid = self.script("hello", "print('x')\n")
+        self.seed_runs(sid, [("ok", 10), ("ok", 20), ("ok", 60)])
+        run = self.runner.start_script(self.target(SCRIPT, sid))
+        self.assertEqual(run.usual_seconds, 20)
+        self.runner.wait(run, 30)
+
+    def test_no_usual_duration_without_three_successful_runs(self):
+        sid = self.script("hello", "print('x')\n")
+        self.seed_runs(sid, [("ok", 10), ("ok", 20), ("error", 5), ("error", 5),
+                             ("error", 5)])
+        run = self.runner.start_script(self.target(SCRIPT, sid))
+        self.assertIsNone(run.usual_seconds)
+        self.runner.wait(run, 30)
 
     def test_a_script_outside_its_base_folder_gets_no_note(self):
         # The note is for a person at the window; a program reads this output.

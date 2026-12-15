@@ -19,14 +19,16 @@ ever feed the queue.
 from __future__ import annotations
 
 import queue
+import sqlite3
 import threading
 from datetime import datetime
 from typing import Callable
 
-from . import failurepatterns, schedule_runner
+from . import estimate, failurepatterns, schedule_runner
 from .db import SOURCE_MANUAL, SOURCE_SCHEDULE, ScriptDB
 from .job_controller import JobController
 from .jobs import Job, JobRegistry
+from .logger import get_logger
 from .runner import run_subprocess, terminate_tree
 from .settings import _SETTINGS_DEFAULTS
 
@@ -37,6 +39,9 @@ PUMP_MS = 80
 #: an unbounded drain then froze the window until the step went quiet
 #: (issue #29a). Headless hosts pass no budget and drain everything.
 PUMP_BUDGET = 0.05
+
+
+_log = get_logger("jobhost")
 
 
 def _ignore(*_args) -> None:
@@ -149,6 +154,13 @@ class JobHost:
                     job, script_id))
 
     # -- starting work -----------------------------------------------------
+    def _usual(self, kind: str, item_id: int) -> float | None:
+        try:
+            return estimate.for_item(self.db, kind, item_id)
+        except sqlite3.Error:
+            _log.warning("Could not read the usual duration", exc_info=True)
+            return None
+
     def run_script(self, script_id: int, name: str, path: str, params: str,
                    interpreter: str, *, trigger: str = SOURCE_MANUAL,
                    active_group: str | None = None,
@@ -164,7 +176,8 @@ class JobHost:
             return None
         job = self.controller.new_job("script", script_id=script_id,
                                       pipeline_id=None, name=name,
-                                      group=plan.group, trigger=trigger)
+                                      group=plan.group, trigger=trigger,
+                                      usual_seconds=self._usual("script", script_id))
         job.start_time = datetime.now()
         if plan.note:
             self._on_output(job.tab_key, plan.note, "info")
@@ -190,7 +203,8 @@ class JobHost:
             # No emoji bolt: the window's output tab draws one.
             name=name, group=plan.group, pipeline_name=name,
             pipeline_queue=steps, pipeline_total=len(steps),
-            trigger=trigger)
+            trigger=trigger,
+            usual_seconds=self._usual("pipeline", pipeline_id))
         job.start_time = datetime.now()
         self.controller.run_next_pipeline_step(job)
         return job

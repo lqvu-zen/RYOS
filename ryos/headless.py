@@ -110,6 +110,7 @@ class Run:
     exit_code: int | None = None
     timed_out: bool = False
     failed_by: dict | None = None
+    usual_seconds: float | None = None
     lines: deque = field(default_factory=lambda: deque(maxlen=MAX_LINES))
     #: Every line ever received; ``total - len(lines)`` were dropped.
     total: int = 0
@@ -218,7 +219,8 @@ class HeadlessRunner:
             r = refusal[0] if refusal else None
             raise HeadlessError(f"{r.title}: {r.message}" if r else
                                 f"{target.ref!r} could not start.")
-        run = Run(job.job_id, target, started_at=job.start_time)
+        run = Run(job.job_id, target, started_at=job.start_time,
+                  usual_seconds=job.usual_seconds)
         self.runs[job.job_id] = run
         self._by_tab[job.tab_key] = run
         return run

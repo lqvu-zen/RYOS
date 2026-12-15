@@ -859,6 +859,7 @@ QFrame#runningRow QLabel#runningName {{
     color: {d['running_name_fg']}; font-weight: 700;
 }}
 QFrame#runningRow QLabel#runningTime {{ color: {d['running_time_fg']}; }}
+QFrame#runningRow QLabel#runningEstimate {{ color: {d['running_time_fg']}; font-size: 9pt; }}
 """.strip() + "\n"
 
 

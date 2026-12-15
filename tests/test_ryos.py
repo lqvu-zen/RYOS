@@ -3824,6 +3824,17 @@ class TestTrayTitle(unittest.TestCase):
         self.assertNotIn(chr(10), title)
         self.assertNotIn(chr(9), title)
 
+    def test_one_job_keeps_its_note_however_long_the_name(self):
+        title = tray_title(["N" * 200], self.BASE, ["about 4 min left"])
+        self.assertLessEqual(len(title), TIP_MAX)
+        self.assertTrue(title.endswith("(about 4 min left)"))
+        self.assertTrue(title.startswith(self.BASE))
+
+    def test_several_jobs_carry_their_notes(self):
+        title = tray_title(["A", "B"], self.BASE, ["about 4 min left", ""])
+        self.assertIn("2 running: A (about 4 min left), B", title)
+        self.assertEqual(tray_title(["A"], self.BASE, [""]), f"{self.BASE} — A")
+
     def test_ellipsize_leaves_short_text_alone(self):
         self.assertEqual(_ellipsize("short", 20), "short")
 
@@ -4572,6 +4583,18 @@ class TestRunHistoryStorage(unittest.TestCase):
                                started_at=when)
         names = [r[4] for r in self.db.list_runs(script_id=self.sid)]
         self.assertEqual(names, ["r1", "r2", "r0"])
+
+    def test_statuses_narrow_the_list(self):
+        for status in ("ok", "error", "stopped", "ok"):
+            self.db.record_run(RUN_SCRIPT, name=status, script_id=self.sid,
+                               started_at=self.now, status=status)
+        got = self.db.list_runs(script_id=self.sid, statuses=("ok",))
+        self.assertEqual([r[7] for r in got], ["ok", "ok"])
+        got = self.db.list_runs(script_id=self.sid, statuses=("error", "stopped"))
+        self.assertEqual(sorted(r[7] for r in got), ["error", "stopped"])
+        self.assertEqual(len(self.db.list_runs(script_id=self.sid)), 4)
+        self.assertEqual(len(self.db.list_runs(script_id=self.sid, statuses=("ok",),
+                                               limit=1)), 1)
 
     def test_limit_is_respected(self):
         for i in range(10):
@@ -10577,6 +10600,16 @@ class TestActivityBar(unittest.TestCase):
         self.assertEqual(activity.summary(0, None), "")
         self.assertEqual(activity.summary(2, None), "2 running")
 
+    def test_summary_says_time_left_for_one_run(self):
+        nxt = activity.Entry("pipeline", 1, "Morning report",
+                             "Tomorrow 08:00  ·  Daily at 08:00")
+        self.assertEqual(activity.summary(1, None, "about 4 min left"),
+                         "1 running, about 4 min left")
+        self.assertEqual(activity.summary(1, nxt, "about 4 min left"),
+                         "1 running, about 4 min left  ·  next: Morning report, Tomorrow 08:00")
+        self.assertEqual(activity.summary(1, None, ""), "1 running")
+        self.assertEqual(activity.summary(0, None, "about 4 min left"), "")
+
     def test_the_rail_has_activity_among_the_working_places(self):
         place = next(p for p in detail.RAIL if p.key == "activity")
         self.assertFalse(place.foot)
@@ -10612,6 +10645,19 @@ class TestOverviewCards(unittest.TestCase):
         self.assertEqual(cards[1].notes, ("--name RYOS",))
         self.assertEqual(cards[2].notes, ("no parameters",))
         self.assertEqual([c.together for c in cards], [False, True, False])
+
+    def test_running_line(self):
+        dt = __import__("datetime").datetime
+        start = dt(2026, 10, 5, 14, 3, 9)
+        now = dt(2026, 10, 5, 14, 4, 14)
+        self.assertEqual(detail.running_line(start, now, None),
+                         "Running since 14:03:09  ·  1m 05s")
+        self.assertEqual(detail.running_line(start, now, 720),
+                         "Running since 14:03:09  ·  1m 05s  ·  usually 12 min"
+                         "  ·  about 11 min left")
+        self.assertEqual(detail.running_line(start, now, 30),
+                         "Running since 14:03:09  ·  1m 05s  ·  usually 30s"
+                         "  ·  taking longer than usual")
 
     def test_the_last_run_box(self):
         self.assertIsNone(detail.last_run_lines(None, self.NOW))
@@ -11815,3 +11861,94 @@ class TestJobHostPassesFailurePatterns(unittest.TestCase):
         sid = self.db.add("s", str(self.script), "", sys.executable, "G", 0, 1)
         self.db.set_failure_rules(sid, ["boom"], True)
         self.assertIsNone(self._fail_on(sid))
+
+
+from ryos import estimate  # noqa: E402
+
+
+class TestTimeLeft(unittest.TestCase):
+    """The usual duration of an item, from its history, and how it is said."""
+
+    def _row(self, status, seconds, start="2026-10-05T10:00:00"):
+        started = datetime.datetime.fromisoformat(start)
+        end = (started + datetime.timedelta(seconds=seconds)).isoformat()
+        return (1, 5, None, "script", "s", start, end, status, 0, None, "manual")
+
+    def _oks(self, *seconds):
+        return [self._row("ok", sec) for sec in seconds]
+
+    def test_nothing_before_three_successful_runs(self):
+        self.assertIsNone(estimate.usual_seconds([]))
+        self.assertIsNone(estimate.usual_seconds(self._oks(10, 20)))
+        self.assertEqual(estimate.describe(None, 5), "")
+
+    def test_appears_at_three(self):
+        self.assertEqual(estimate.usual_seconds(self._oks(10, 20, 60)), 20)
+
+    def test_median_of_the_ten_newest_only(self):
+        rows = self._oks(*range(1, 11)) + self._oks(1000, 1000)
+        self.assertEqual(estimate.usual_seconds(rows), 5.5)
+
+    def test_an_even_count_takes_the_middle_two(self):
+        self.assertEqual(estimate.usual_seconds(self._oks(10, 20, 30, 40)), 25)
+
+    def test_failed_and_stopped_runs_do_not_count(self):
+        noise = [self._row(s, 900) for s in ("error", "stopped", "error", "stopped")]
+        self.assertIsNone(estimate.usual_seconds(self._oks(10, 20) + noise))
+        self.assertEqual(estimate.usual_seconds(noise + self._oks(10, 20, 60)), 20)
+
+    def test_unreadable_or_negative_stamps_are_skipped(self):
+        broken = [(1, 5, None, "script", "s", "nonsense", None, "ok", 0, None, "manual"),
+                  self._row("ok", -5)]
+        self.assertIsNone(estimate.usual_seconds(broken + self._oks(10, 20)))
+        self.assertEqual(estimate.usual_seconds(broken + self._oks(10, 20, 60)), 20)
+
+    def test_time_left_words(self):
+        self.assertEqual(estimate.time_left(720, 480), "about 4 min left")
+        self.assertEqual(estimate.time_left(720, 450), "about 5 min left")
+        self.assertEqual(estimate.time_left(40, 10), "about 30s left")
+        self.assertEqual(estimate.time_left(40, 39.2), "about 1s left")
+        self.assertEqual(estimate.time_left(4000, 0), "about 1 h 07 min left")
+        self.assertEqual(estimate.time_left(None, 5), "")
+
+    def test_past_the_median_it_stays_sensible(self):
+        for elapsed in (720, 7200, 720000):
+            with self.subTest(elapsed=elapsed):
+                self.assertEqual(estimate.time_left(720, elapsed),
+                                 "taking longer than usual")
+        self.assertEqual(estimate.describe(1, 50),
+                         "usually 1s  ·  taking longer than usual")
+
+    def test_describe(self):
+        self.assertEqual(estimate.describe(720, 480),
+                         "usually 12 min  ·  about 4 min left")
+
+    def test_span(self):
+        self.assertEqual(estimate.span(45), "45s")
+        self.assertEqual(estimate.span(0.2), "1s")
+        self.assertEqual(estimate.span(720), "12 min")
+        self.assertEqual(estimate.span(3900), "1 h 05 min")
+
+    def test_for_item_reads_its_own_kind(self):
+        db = _make_db()
+        sid = db.add("s", "/s.py", "", "", "G")
+        pid = db.create_pipeline("p", "G")
+        start = datetime.datetime(2026, 10, 5, 10, 0, 0)
+
+        def record(kind, secs, **ids):
+            db.record_run(kind, name="x", started_at=start,
+                          finished_at=start + datetime.timedelta(seconds=secs),
+                          status="ok", exit_code=0, **ids)
+
+        for secs in (10, 20, 30):
+            record(RUN_SCRIPT, secs, script_id=sid)
+            record(RUN_PIPELINE, secs * 2, pipeline_id=pid)
+        for _ in range(5):
+            db.record_run(RUN_STEP, name="step", started_at=start,
+                          finished_at=start + datetime.timedelta(seconds=1),
+                          status="ok", exit_code=0, script_id=sid, pipeline_id=pid,
+                          step_index=1)
+        self.assertEqual(estimate.for_item(db, "script", sid), 20)
+        self.assertEqual(estimate.for_item(db, "pipeline", pid), 40)
+        other = db.add("o", "/o.py", "", "", "G")
+        self.assertIsNone(estimate.for_item(db, "script", other))

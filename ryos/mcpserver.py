@@ -93,7 +93,9 @@ def build(tools: AgentTools):
         "`offset`. Pass the returned next_offset to read on. With wait_seconds "
         f"(max {MAX_WAIT:g}) it waits until the run finishes or has new output. "
         "For a run failed by a failure pattern, failed_by gives the rule, the line, "
-        "its line number and, in a pipeline, the step."))
+        "its line number and, in a pipeline, the step. usual_seconds is the median "
+        "of the item's last 10 successful runs (null until it has 3); time_left says "
+        "about how long is left, or that it is taking longer than usual."))
     @refusals_as_tool_errors
     def get_run(run_id: int, offset: int = 0, limit: int = 200,
                 wait_seconds: float = 0) -> dict:

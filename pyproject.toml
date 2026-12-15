@@ -95,6 +95,7 @@ files = [
     "ryos/screens.py",
     "ryos/grouping.py",
     "ryos/history.py",
+    "ryos/estimate.py",
     "ryos/schedule_runner.py",
     "ryos/sections.py",
     "ryos/selection.py",

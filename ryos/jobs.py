@@ -14,8 +14,10 @@ class Job:
     def __init__(self, job_id: int, kind: str, script_id, pipeline_id, name: str,
                  tab_key: str, group: str, pipeline_name: str = "",
                  pipeline_queue=None, pipeline_total: int = 0,
-                 trigger: str = "manual"):
+                 trigger: str = "manual",
+                 usual_seconds: float | None = None):
         self.job_id = job_id
+        self.usual_seconds = usual_seconds
         self.kind = kind
         # What started this run, recorded in the history row. "manual" until
         # something other than a click can start a job.

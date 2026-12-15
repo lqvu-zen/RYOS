@@ -17,6 +17,7 @@ from typing import Callable
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget)
 
+from .. import estimate
 from ..jobs import format_elapsed, running_heading
 from .icons import IconButton
 from .widgets import ElidedLabel, set_tooltip
@@ -27,6 +28,8 @@ TICK_MS = 1000
 
 #: Width of the strip down the left of each row.
 STRIP_WIDTH = 5
+
+NAME_ESTIMATE_GAP = 2
 
 
 class RunningRow(QFrame):
@@ -58,7 +61,18 @@ class RunningRow(QFrame):
         # view; a plain label was cut off mid-word ("Steps 2-").
         self.name_label = ElidedLabel(job.name, mode=Qt.TextElideMode.ElideMiddle)
         self.name_label.setObjectName("runningName")
-        row.addWidget(self.name_label, 1)
+        self.estimate_label = ElidedLabel("", mode=Qt.TextElideMode.ElideRight)
+        self.estimate_label.setObjectName("runningEstimate")
+        self.estimate_label.setAccessibleName("Time left")
+        self.estimate_label.setVisible(self._usual() is not None)
+        if self._usual() is not None:
+            self.estimate_label.setText(self._estimate_text())
+        names = QVBoxLayout()
+        names.setContentsMargins(0, 0, 0, 0)
+        names.setSpacing(NAME_ESTIMATE_GAP)
+        names.addWidget(self.name_label)
+        names.addWidget(self.estimate_label)
+        row.addLayout(names, 1)
 
         self.time_label = QLabel(self._elapsed())
         self.time_label.setObjectName("runningTime")
@@ -70,6 +84,13 @@ class RunningRow(QFrame):
         self.stop_button.clicked.connect(
             lambda: self.stop_requested.emit(self.job))
         row.addWidget(self.stop_button)
+
+    def _usual(self) -> float | None:
+        return getattr(self.job, "usual_seconds", None)
+
+    def _estimate_text(self) -> str:
+        elapsed = (datetime.now() - self.job.start_time).total_seconds()
+        return estimate.describe(self._usual(), elapsed)
 
     def _elapsed(self) -> str:
         text = format_elapsed(self.job.start_time, datetime.now())
@@ -87,6 +108,8 @@ class RunningRow(QFrame):
 
     def tick(self) -> None:
         self.time_label.setText(self._elapsed())
+        if self._usual() is not None:
+            self.estimate_label.setText(self._estimate_text())
         # A pipeline renames itself as it advances through its steps.
         if self.name_label.full_text() != self.job.name:
             self.name_label.setText(self.job.name)
@@ -106,6 +129,7 @@ class RunningSection(QWidget):
 
     #: The number of jobs shown, whenever it changes.
     changed = Signal(int)
+    ticked = Signal()
 
     def __init__(self, palette: dict, parent: QWidget | None = None, *,
                  on_stop: Callable[[object], None] | None = None):
@@ -180,3 +204,4 @@ class RunningSection(QWidget):
     def _tick(self) -> None:
         for row in list(self._rows.values()):
             row.tick()
+        self.ticked.emit()

@@ -1284,6 +1284,117 @@ def check_running_section(app):
 
 
 
+def check_time_left(app):
+    """A run with enough history shows its usual duration and time left on
+    the Running list (normal, compact, maximised), the status bar, the detail
+    pane and the tray tooltip; one with too little shows none."""
+    import sys as _sys
+    import tempfile
+    from datetime import datetime, timedelta
+
+    from PySide6.QtGui import QIcon, QPixmap
+
+    from ryos.db import RUN_SCRIPT, ScriptDB
+    from ryos.qtui.jobs import JobBridge
+    from ryos.qtui.tray import Tray
+
+    tmp = Path(tempfile.mkdtemp())
+    slow = tmp / "slow.py"
+    slow.write_text("import time\nfor _ in range(300): time.sleep(0.1)\n",
+                    encoding="utf-8")
+    db = ScriptDB(tmp / "left.db")
+    db.create_group("G")
+    known = db.add("known", str(slow), "", _sys.executable, "G")
+    fresh = db.add("fresh", str(slow), "", _sys.executable, "G")
+    start = datetime(2026, 1, 1, 10, 0, 0)
+    for sid, count in ((known, 3), (fresh, 2)):
+        for _ in range(count):
+            db.record_run(RUN_SCRIPT, name="x", script_id=sid, started_at=start,
+                          finished_at=start + timedelta(seconds=1),
+                          status="ok", exit_code=0)
+    longer = "taking longer than usual"
+    pix = QPixmap(16, 16)
+    pix.fill()
+
+    def run_in(mode, **window):
+        bridge = JobBridge(db, {"max_parallel_jobs": 4})
+        win = _open_window(app, db, bridge=bridge, **window)
+        tray = Tray(QIcon(pix), title="RYOS test")
+        win.attach_tray(tray)
+        bridge.run_script(fresh, "fresh", str(slow), "", _sys.executable)
+        if not _pump_until(app, lambda: win.running.count == 1):
+            PROBLEMS.append(f"time left ({mode}): a run never appeared")
+        else:
+            row = next(iter(win.running._rows.values()))
+            if row.estimate_label.isVisibleTo(win):
+                PROBLEMS.append(f"time left ({mode}): a script with 2 successful "
+                                f"runs shows an estimate")
+            if longer in tray.tooltip:
+                PROBLEMS.append(f"time left ({mode}): the tooltip estimates a "
+                                f"script with 2 successful runs")
+            row.stop_button.click()
+            _pump_until(app, lambda: win.running.count == 0)
+
+        bridge.run_script(known, "known", str(slow), "", _sys.executable)
+        if not _pump_until(app, lambda: win.running.count == 1):
+            PROBLEMS.append(f"time left ({mode}): the run never appeared")
+            bridge.stop()
+            _close_window(app, win)
+            return
+        row = next(iter(win.running._rows.values()))
+        want = "usually 1s  \u00b7  " + longer
+        if not _pump_until(app, lambda: row.estimate_label.full_text() == want, 8):
+            PROBLEMS.append(f"time left ({mode}): the row reads "
+                            f"{row.estimate_label.full_text()!r}, not {want!r}")
+        if not row.estimate_label.isVisibleTo(win):
+            PROBLEMS.append(f"time left ({mode}): the estimate line is hidden")
+        if row.estimate_label.accessibleName() != "Time left":
+            PROBLEMS.append(f"time left ({mode}): the estimate has no accessible name")
+        if f"({longer})" not in tray.tooltip:
+            PROBLEMS.append(f"time left ({mode}): tooltip {tray.tooltip!r}")
+        if window.get("workspace"):
+            win.select_item("script", known)
+            for _ in range(3):
+                app.processEvents()
+            if not win.detail.live.isVisibleTo(win.detail) \
+                    or not win.detail.live.full_text().startswith("Running since"):
+                PROBLEMS.append(f"time left ({mode}): the pane line reads "
+                                f"{win.detail.live.full_text()!r}")
+            if not _pump_until(app, lambda: f"1 running, {longer}"
+                               in win.activity_status.text(), 5):
+                PROBLEMS.append(f"time left ({mode}): the status bar reads "
+                                f"{win.activity_status.text()!r}")
+            if not win.activity.isAncestorOf(win.running):
+                PROBLEMS.append(f"time left ({mode}): the Running list is not in "
+                                f"the Activity bar")
+            win.select_item("script", fresh)
+            for _ in range(3):
+                app.processEvents()
+            if win.detail.live.isVisibleTo(win.detail):
+                PROBLEMS.append(f"time left ({mode}): the pane shows another "
+                                f"item's run")
+            win.select_item("script", known)
+        row.stop_button.click()
+        if not _pump_until(app, lambda: win.running.count == 0):
+            PROBLEMS.append(f"time left ({mode}): stopping did not clear the row")
+        for _ in range(3):
+            app.processEvents()
+        if longer in tray.tooltip:
+            PROBLEMS.append(f"time left ({mode}): the tooltip kept the estimate "
+                            f"after the run ended")
+        if window.get("workspace") and win.detail.live.isVisibleTo(win.detail):
+            PROBLEMS.append(f"time left ({mode}): the pane kept its line after Stop")
+        bridge.stop()
+        _close_window(app, win)
+
+    run_in("normal")
+    run_in("compact", compact=True)
+    run_in("maximised", workspace=True)
+    print("  [ok] time left: usual duration and time left on the row (normal, "
+          "compact, Activity bar), status bar, detail pane and tray tooltip; "
+          "none with 2 successful runs; gone after Stop")
+
+
 def check_small_dialogs(app):
     """The seven remaining dialogs, success and refusal paths, on a real DB.
 
@@ -8431,6 +8542,7 @@ def main() -> int:
     check_shell(app)
     check_jobs_run(app)
     check_running_section(app)
+    check_time_left(app)
     check_launcher_leaves_running(app)
     check_parallel_step_output(app)
     check_small_dialogs(app)

@@ -1035,7 +1035,7 @@ class ScriptDB:
 
     def list_runs(self, *, script_id: int | None = None,
                   pipeline_id: int | None = None, kinds: tuple | None = None,
-                  limit: int = 50) -> list:
+                  limit: int = 50, statuses: tuple | None = None) -> list:
         """Most recent runs first: (id, script_id, pipeline_id, kind, name,
         started_at, finished_at, status, exit_code, step_index, trigger_source).
 
@@ -1054,6 +1054,9 @@ class ScriptDB:
         if kinds:
             where.append(f"kind IN ({','.join('?' * len(kinds))})")
             args.extend(kinds)
+        if statuses:
+            where.append(f"status IN ({','.join('?' * len(statuses))})")
+            args.extend(statuses)
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY started_at DESC, id DESC LIMIT ?"
