@@ -24,14 +24,14 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | Release | What | Plan |
 |---|---|---|
 | **2.3.1** (✅ published 2026-10-14) | #26, #27, #29, #30, #31 fixes; behaviour map; publisher details; expose a group; Suggest a feature; release test phase | `docs/archive/release-2.3.1.md` |
-| **2.4** (in progress, 28 of 44 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
+| **2.4** (in progress, 28 of 49 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
 
 ## Where we are (2026-12-15)
 
 - **Releases:** v2.3.1 is the latest (2026-10-14). v2.4.0-rc1 is a pre-release (2026-10-21, `6b9d12e`), the first signed one; Vũ's checklist on it is all ticked.
 - **`main`:** CI green on `57ed4b7`; nightly frozen builds green.
-- **2.4:** 28 of 44 steps done or closed. Next is **44** (SM-13), the last fix before the B and C lanes. **33** (the plan as a graph) is in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
-- **UI refresh U2** (`57ed4b7`, PR #37, 12-11) landed outside the plans; `docs/plans/ui-refresh.md` waits for Vũ's decision on its release.
+- **2.4:** 28 of 49 steps done or closed. Next is the **UI refresh, 45–49** (Vũ, 12-15: ahead of the rest), then **44** (SM-13). **18** (time left) was claimed by another tab on 12-15 before that decision and is in progress; it shares `shell.py` and `stylesheet.py` with 45–47. **33** (the plan as a graph) is in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
+- **UI refresh:** U2 landed in `57ed4b7` (PR #37, 12-11); U1 and U3–U6 are 2.4 steps 45–49, brief `docs/plans/release-2.4.0-ui-brief.md` (was `ui-refresh.md`). Step 45 waits for Vũ to approve R6–R12.
 - **Known gaps:** self-update has not yet run rc → rc against real GitHub (step 29); `session_smoke` and `swap` treat a path's 8.3 short and long forms as different; the maximised-layout hang (#33, #35) closed as CNR, with logging in place if it returns.
 
 ## v2.4, by step
@@ -40,8 +40,9 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 |---|---|---|
 | 1–17, 31, 32, 34, 35, 37–43 | Fixes, part A self-update, rc1, harness, backlog, frozen CI, failure patterns | ✅ (hashes in the plan's Status table) |
 | 33 | The plan as a graph | in progress |
-| 44 | Fix SM-13 | — (next) |
-| 18–24, 36 | B and C; type checks alongside | — |
+| 45–49 | UI refresh U1, U3–U6 (U2 done `57ed4b7`) | — (next; 45 gated on R6–R12) |
+| 44 | Fix SM-13 | — (after the UI refresh) |
+| 18–24, 36 | B and C; type checks alongside | 18 in progress; rest — |
 | 25–28 | D: secrets, then triggers | — |
 | 29, 30 | Test phase (two RC-to-RC updates); release | — |
 
@@ -74,6 +75,7 @@ Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by ste
 
 ## Decision log
 
+- 2026-12-15 15:10: **The UI refresh joins 2.4, ahead of the rest** (Vũ): U1 and U3–U6 become steps 45–49, before 44 (SM-13) and every B, C and D step not yet started; `ui-refresh.md` becomes the 2.4 brief `release-2.4.0-ui-brief.md`. 2.4 grows by five steps.
 - 2026-12-15 14:45: **Lighter devflow, same checks** (Vũ): (1) STATUS.md keeps only the current picture; history lives in git (`e17273e`); (2) fewer agents on small steps, with the reviewer and the verify commands kept on every step: a change to the devflow plugin, designed in its own session and approved by Vũ before RYOS uses it; (3) the UI refresh runs on that lighter track once its release is decided.
 - 2026-12-04 23:20: **RYOS's own `release-ryos`, `ryos-tester`, `ryos-reviewer` and `review-ryos-ui` are removed now, not after 2.4.0 ships** (Vũ; changes the keep-until-2.4.0 part of `08a42a6`). `devflow-release` and `devflow-ui` are installed and take over: step 30 and later candidates run `/devflow-release:release` from `.claude/devflow.md` § Release. `review-ryos-ui`'s Qt measuring script stays as `.claude/skills/run-ryos/scripts/audit.py`. RYOS's `guard.py` stays (UP-35). The project's unused global plugins (cloudflare, cowork-plugin-management) are already off in Claude Code but still synced from claude.ai: Vũ turns them off there.
 - 2026-11-05 20:30: **Step 40 part 2 approved** (Vũ, the secretary's recommendations): the `guard.py` publish gate; `ask` with a matching stamp; `gh api` POST to releases and `gh release upload --clobber` gated too; writes to the stamp file denied; the stamp holds the `.sig` hash too; no ancestor stamps. The `.python-version` question is overtaken by `5a0512c`.
