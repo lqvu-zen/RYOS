@@ -11,7 +11,8 @@ _Created 2026-10-14 by the planner from `docs/plans/release-2.4.0-brief.md` (the
 5. **C. Agents and pipelines:** agents read history and past output, and see a long run's progress (#32). The window shows runs started by the CLI or agents. Pipeline parameters, and values passed between steps.
 6. **D. Automation:** secrets in Windows Credential Manager, then file triggers.
 7. **Harden how the team works** (steps 31–36, 38, 40): enforce the safety rules in the harness, give the step loop a stop rule, make the plan an explicit graph, have each session claim its step, refuse a publish without a passing `release_check`, and check frozen builds and the window code in CI.
-8. Ship **2.4** through the test phase: `release_check.py` hard gate, RC pre-release, `ryos-tester`, Vũ's checklist with no minimum time, then promote the same commit.
+8. **UI refresh** (steps 45–49, added 2026-12-15; brief `release-2.4.0-ui-brief.md`, U2 already in `57ed4b7`): quieter rows, one primary action in the header, an output summary when folded, a shorter script dialog, all on Qt's Fusion style.
+9. Ship **2.4** through the test phase: `release_check.py` hard gate, RC pre-release, `ryos-tester`, Vũ's checklist with no minimum time, then promote the same commit.
 
 ## Decisions
 
@@ -92,6 +93,11 @@ Accepted by Vũ 2026-10-14 (all planner recommendations, P1–P22):
 | 42 Fix #36 Close all clears running output | coding session | `/devflow:fix-bug` |
 | 43 Fix TW-13 the no-match hint's group links | coding session | `/devflow:fix-bug` |
 | 44 Fix SM-13 Select All with a search | coding session | `/devflow:fix-bug` |
+| 45 UI U1 Fusion and the radius | coding session | `/devflow:add-feature` |
+| 46 UI U3 Header, pills, base folder, Quick Run | coding session | `/devflow:add-feature` |
+| 47 UI U4 Output summary when folded | coding session | `/devflow:add-feature` |
+| 48 UI U5 Script dialog | coding session | `/devflow:add-feature` |
+| 49 UI U6 Docs and screenshots | coding session | `/devflow:add-feature`; screenshots with `ryos-tutorial-generator` |
 
 Every session is Sonnet 5.5 Medium unless marked. "Opus" means the implementer is escalated to Opus at medium effort (A2, A3, D1, every DB migration, packaging, cross-process and threading work). Each step that adds a top-level module adds its row to `CLAUDE.md`'s Architecture table and `docs/ARCHITECTURE.md`.
 
@@ -491,7 +497,7 @@ The release tester's brief covers the update flow. Vũ's checklist adds:
 - a slow copy from USB or a network share into a watched folder.
 
 **Done when:** `release_check.py` passes on a fresh build of all four zips and fails on a planted fault for each new case, and the checklist, including the two RC-to-RC updates, is in the Status table.
-**Needs:** 11, 13–28, 37, 38, 39, 40, 41
+**Needs:** 11, 13–28, 37, 38, 39, 40, 41, 45–49
 **Gate:** Vũ ticks the checklist.
 
 ### 30 — Release 2.4
@@ -712,13 +718,85 @@ _Added 2026-11-05 from the behaviour map (found at step 15, `2d9175e`) and Vũ's
 
 Use `/devflow:fix-bug`.
 
-**Needs:** 43 (same tab; both may change `_apply_search`)
+**Needs:** 43 (same tab; both may change `_apply_search`); 47 (the UI refresh goes first, Vũ 2026-12-15; 46 and 47 change `shell.py` too)
+
+### 45 — UI refresh U1: Fusion style and a 6 px radius
+_Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ The brief is `docs/plans/release-2.4.0-ui-brief.md` (decisions R1–R12, step U1); U2 (rows, R1–R5) already landed in `57ed4b7`. Today no `QApplication.setStyle` call exists: the stylesheet is drawn over the native Windows style, and `ryos/qtui/main.py:91` makes the app. The stylesheet still has 3 px and 4 px structure radii beside U2's 6 px panels (`ryos/qtui/stylesheet.py`: `:293`, `:327`, `:335`, `:349`, `:363`, `:453`); pills (14 px, 16 px) stay. `tests/qt_smoke.py` and `tests/session_smoke.py` make their own `QApplication` and set the stylesheet themselves (`qt_smoke.py:206`, `:250`, `:355`, `:7298`, `:8412`; `session_smoke.py:1284`), so the style must reach them through one shared call, not only `main.py`.
+**Touches:** GR-08, RC-37, the theme rows in § 15 (contrast on every theme); surfaces W N C D.
+**Files:** `ryos/qtui/main.py`, `ryos/qtui/stylesheet.py`, possibly a shared app-setup helper in `ryos/qtui/`; `tests/qt_smoke.py`, `tests/session_smoke.py`; `docs/DESIGN.md`, `design-system/project/README.md`, `design-system/project/tokens.json`, `design-system/build.py`; `docs/BEHAVIOUR.md`.
+**Gate:** Vũ approves R6–R12 of the brief as drafted, or changes them, before this step starts.
+**Done when:**
+- the window, `qt_smoke` and `session_smoke` all run on Fusion, and a check fails if a window is built without it;
+- structure radii are 6 px, pills unchanged; `design-system/build.py --check` passes;
+- every theme still meets its contrast checks; GR-08 (pill corners) and RC-37 still pass;
+- a map row names the Fusion check.
+
+Use `/devflow:add-feature`.
+
+**Needs:** —
+
+### 46 — UI refresh U3: one primary action in the header, pill order, base folder in the status bar, Quick Run from the search box
+_Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ Brief R7–R10. Today the header has `+ Script` filled as the main action beside other make buttons (`MainWindow._build_top`, `ryos/qtui/shell.py:633`; the comment at `:600`), the dashed + pill is `newGroupPill` (`:688`), each group page has a base-folder banner sharing its row with the Quick Run toggle (`:1050`–`:1067`, `:1312`–`:1317`; GR-11, QR-01), the search box's placeholder is `SEARCH_PLACEHOLDER` (`:641`), and the status bar holds Ready, Activity, Suggest a feature and Report a bug (`:528`–`:543`; TW-18, TW-26). Maximised, the rail and group picker replace the pills (TW-20, TW-21).
+**Touches:** GR-01, GR-07, GR-08, GR-11, QR-01, QR-04, QR-08, TW-11, TW-14, TW-18, TW-20, TW-21, TW-26, OP-17, PR-07; surfaces W N C D.
+**Files:** `ryos/qtui/shell.py` (`_build_top`, the group banners, the Quick Run toggle, the status bar), possibly `ryos/qtui/quickrun.py`, `ryos/qtui/rail.py`, `ryos/sections.py`, `ryos/qtui/stylesheet.py`; `tests/qt_smoke.py` (`check_group_management`, `check_quick_run`, the focus checks), `tests/session_smoke.py` (where it clicks + Script, + Pipeline, a pill or Quick Run), `docs/BEHAVIOUR.md`.
+**Done when:**
+- `+ Script` is a split button: the main part adds a script, the arrow offers + Pipeline and + Group; each works by mouse and keyboard;
+- pills read All, the groups, then +; dragging still reorders only the groups (GR-07);
+- the open group's base folder shows at the right of the status bar, still opens the base-folder dialog on click and still hints when unset (GR-11), and goes away on Ungrouped;
+- the search box offers Quick Run when the group has a base folder (the placeholder and `Ctrl+K`), and the old toggle is gone; QR-01, QR-04 and QR-08 still pass;
+- it holds with normal rows, compact rows and maximised, and at the window's minimum width (OP-17);
+- `session_smoke` passes; the rows above name their checks.
+
+Use `/devflow:add-feature`.
+
+**Needs:** 45
+
+### 47 — UI refresh U4: an output summary when the panel is folded
+_Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ Brief R11. The panel starts folded with a Show output toggle (`MainWindow._build_output`, `ryos/qtui/shell.py:697`; `set_output_expanded` `:784`; OP-07); the wording lives in `ryos/outputpanel.py` (`SHOW_OUTPUT`, `HIDE_OUTPUT`). The folded bar says nothing about what ran.
+**Touches:** OP-07, OP-12, OP-17; surfaces W N C D.
+**Files:** `ryos/outputpanel.py` (the summary wording), `ryos/qtui/shell.py` (`_build_output`, `set_output_expanded`), possibly `ryos/qtui/jobs.py`; `tests/test_ryos.py` (the outputpanel rules), `tests/qt_smoke.py` (the output panel checks), `docs/BEHAVIOUR.md`.
+**Done when:**
+- folded, the bar reads Output, how many runs and how many failed, then Show; the counts follow runs starting, ending, failing and Close all (OP-12);
+- the wording is a pure function in `outputpanel.py` with unit tests (none, one, several, all failed);
+- it holds in every layout and at the minimum width; OP-07 still passes and names the new check.
+
+Use `/devflow:add-feature`.
+
+**Needs:** 46 (same file, `shell.py`)
+
+### 48 — UI refresh U5: the script dialog, four fields and an Advanced fold
+_Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ Brief R12: labels above the fields in one column (Name, Script file with Browse, Parameters with presets as chips under it, Group, Ask each run); interpreter, working folder, environment, agent access and failure patterns fold into Advanced, with a one-line summary when closed. The dialog is `ScriptDialog` (`ryos/qtui/scriptdialog.py:34`); its rules are in `ryos/scriptform.py` (`validate`, `param_options`, `bad_failure_line`, the relative-path helpers). Step 17 just added the failure-patterns box (PR-13). `tests/session_smoke.py` drives the dialog field by field.
+**Touches:** PR-02, PR-03, PR-05, PR-06, PR-07, PR-08, PR-11, PR-13, GR-26, IE-02; surfaces W · Sc.
+**Files:** `ryos/qtui/scriptdialog.py`, `ryos/scriptform.py` (the Advanced summary wording), possibly `ryos/qtui/widgets.py`, `ryos/qtui/stylesheet.py`; `tests/test_ryos.py` (the scriptform rules), `tests/qt_smoke.py` (`check_script_dialog`), `tests/session_smoke.py`, `docs/BEHAVIOUR.md`.
+**Done when:**
+- a new script needs only the four visible fields; Advanced opens on a field that holds an error, and on an existing script whose advanced fields are set;
+- the closed Advanced line summarises what is set (a pure function in `scriptform.py`, unit-tested);
+- presets show as chips under Parameters and are added, used, edited and removed as before (PR-05);
+- Cancel writes nothing and reopening shows exactly what was saved, advanced fields included (PR-08); `session_smoke` passes;
+- the PR rows name their checks.
+
+Use `/devflow:add-feature`.
+
+**Needs:** 45
+
+### 49 — UI refresh U6: docs and screenshots
+_Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ After 45–48 the tutorial's screenshots, the README image and the design system describe the old look.
+**Files:** `docs/DESIGN.md`, `design-system/build.py`, `design-system/project/README.md`, `design-system/project/tokens.json`, the tutorial pages and their screenshots (through the `ryos-tutorial-generator` skill), `README.md` (its image).
+**Done when:**
+- every tutorial screenshot is retaken from the real window and the steps match the new header, Quick Run and script dialog;
+- `design-system/build.py --check` passes; `DESIGN.md` names the split button, the folded output bar and the Advanced fold;
+- no doc still names the rail, the Quick Run toggle or the old dialog layout.
+
+Use `/devflow:add-feature`.
+
+**Needs:** 46, 47, 48
 
 ## Order
 
 1. **Fixes** 1, 2, 3 (small, independent). Done.
    - **41** (the maximised-layout hang, #33 and #35; added 2026-11-03) comes next, before 40 part 2 and the backlog. Closed 2026-11-05 as CNR (Vũ).
-   - **42 → 43 → 44** (#36, TW-13, SM-13; added 2026-11-05) in one tab, in that order (all change `shell.py`), before the B and C lanes.
+   - **The UI refresh:** 45 → 46 → 47 → 48 → 49 (added 2026-12-15): by Vũ's decision these go **first**, ahead of the last fix and of every B, C and D step not yet started. Steps 46 and 47 share `shell.py`, so one tab runs them in order; step 48 may run in a second tab once 45 is done; step 49 comes last.
+   - **#36, TW-13, SM-13:** 42 → 43 → 44 (added 2026-11-05) in one tab, in that order (all change `shell.py`), before the B and C lanes; 44 after the UI refresh.
    - **37** (the qt-smoke crash, added 2026-10-19) comes next (CI must be green before a candidate).
    - **38** (claim a step, added 2026-10-19) right after it (parallel tabs need it).
 2. **Harness and loop rules, before step 11** (added 2026-10-19): 31, then 32. 33 runs alongside (docs only).
@@ -748,6 +826,8 @@ _Added 2026-10-19 from Vũ's decision (the improvement plan, "Graphs")._ Until n
 5. After a merge, the other lane rebases before its next step.
 
 Run at most two lanes, and only where step 33's Files lines don't overlap: one maintainer reviews every merge.
+
+The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py`, and 48 (`scriptdialog.py`, `scriptform.py`) shares no file with 46 or 47 but needs 45, so it may run in a second tab after 45. 46 and 47 also share `shell.py` with 44, which waits until they are done.
 
 ## Risks in the code the plan works around
 
@@ -814,3 +894,8 @@ Run at most two lanes, and only where step 33's Files lines don't overlap: one m
 | 42 Fix #36 Close all clears running output | done 2026-11-05: `outputpanel.kept_on_close_all` and `OutputPane.sources`/`keep_runs`: with runs going, Close all takes only finished runs' lines out of All (a running run keeps its lines in All, also when its tab was closed earlier); nothing going empties All as before; `test_ryos::TestOutputPanelRules` (four cases), `qt_smoke::check_output_panel` in N, C and maximised (red on the old code: All was `[]`); OP-12, § Escapes. pytest 1621, ruff, mypy, qt_smoke, session_smoke green. Not driven: a pipeline or a schedule through Close all (same `tab_key` path). Left open: OP-15 with a closed-tab running run still loses its All lines when another run starts |
 | 43 Fix TW-13 hint links to other groups | done 2026-12-05 in `f14a33f` (stopped tab's work taken over; no fresh design pass): each group page with no match lists the groups that have one (`GroupPage.show_found_in`, `search.match_counts`/`compute_hint`), a click opens that group with the search kept; no ✕ (`compute_hint`'s `dismissed` has no app caller); after review: accent focus edge and pressed state, links follow a tab drag, `search.link_text` used. `qt_smoke::check_search_hint_links` (normal, compact, maximised, select; red on the old code and without `show_found_in`), `TestSearchMatchCounts`, `TestHintWords`; TW-13, TW-14, § Escapes. Second review READY TO COMMIT. pytest 1667 + 1 skipped, ruff, mypy, qt_smoke, launch_smoke, session_smoke green. Step 42's misplaced tests repaired in `b9b6aad`. Not checked: pressed look, gallery themes, native Windows style |
 | 44 Fix SM-13 Select All with a search | — |
+| 45 UI U1 Fusion and the radius | — |
+| 46 UI U3 Header, pills, base folder, Quick Run | — |
+| 47 UI U4 Output summary when folded | — |
+| 48 UI U5 Script dialog | — |
+| 49 UI U6 Docs and screenshots | — |
