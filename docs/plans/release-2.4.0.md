@@ -724,7 +724,7 @@ Use `/devflow:fix-bug`.
 _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ The brief is `docs/plans/release-2.4.0-ui-brief.md` (decisions R1–R12, step U1); U2 (rows, R1–R5) already landed in `57ed4b7`. Today no `QApplication.setStyle` call exists: the stylesheet is drawn over the native Windows style, and `ryos/qtui/main.py:91` makes the app. The stylesheet still has 3 px and 4 px structure radii beside U2's 6 px panels (`ryos/qtui/stylesheet.py`: `:293`, `:327`, `:335`, `:349`, `:363`, `:453`); pills (14 px, 16 px) stay. `tests/qt_smoke.py` and `tests/session_smoke.py` make their own `QApplication` and set the stylesheet themselves (`qt_smoke.py:206`, `:250`, `:355`, `:7298`, `:8412`; `session_smoke.py:1284`), so the style must reach them through one shared call, not only `main.py`.
 **Touches:** GR-08, RC-37, the theme rows in § 15 (contrast on every theme); surfaces W N C D.
 **Files:** `ryos/qtui/main.py`, `ryos/qtui/stylesheet.py`, possibly a shared app-setup helper in `ryos/qtui/`; `tests/qt_smoke.py`, `tests/session_smoke.py`; `docs/DESIGN.md`, `design-system/project/README.md`, `design-system/project/tokens.json`, `design-system/build.py`; `docs/BEHAVIOUR.md`.
-**Gate:** Vũ approves R6–R12 of the brief as drafted, or changes them, before this step starts.
+**Gate:** Vũ approves R6–R12 of the brief as drafted, or changes them, before this step starts. Cleared 2026-12-15 14:53: R6–R12 approved as drafted.
 **Done when:**
 - the window, `qt_smoke` and `session_smoke` all run on Fusion, and a check fails if a window is built without it;
 - structure radii are 6 px, pills unchanged; `design-system/build.py --check` passes;

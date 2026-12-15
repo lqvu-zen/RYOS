@@ -29,7 +29,7 @@ _2026-12-15: Vũ put the UI refresh in 2.4, ahead of the rest (was `ui-refresh.m
 | R11 | Output panel when hidden | One line: Output, how many runs and how many failed, Show | Says whether to look without opening it |
 | R12 | Script dialog | Labels above fields, one column: Name, Script file (+ Browse), Parameters with presets as chips under it, Group, Ask each run. Interpreter, working folder, environment and agent access fold into Advanced, which shows a one-line summary when closed | Most scripts need four fields |
 
-Open questions for Vũ: R4 (chips), R6 (6 px), and which release.
+Open questions for Vũ: R4 (chips), R6 (6 px), and which release. Answered: R1–R5 shipped as drafted in U2 (`57ed4b7`, merged by Vũ); R6–R12 approved as drafted 2026-12-15 14:53; release 2.4.
 
 ## Steps
 
