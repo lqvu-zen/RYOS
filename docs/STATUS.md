@@ -1,6 +1,6 @@
 # RYOS: project status
 
-Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretary` retired in `08a42a6`). **This file is the master;** the claude.ai project copy was retired on 2026-10-19. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-04 23:00 (UTC+7).
+Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretary` retired in `08a42a6`). **This file is the master;** the claude.ai project copy was retired on 2026-10-19. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-15 14:35 (UTC+7).
 
 ## Roles
 
@@ -24,9 +24,9 @@ Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretar
 | Release | What | Plan |
 |---|---|---|
 | **2.3.1** (✅ published 2026-10-14) | #26, #27, #29, #30, #31 fixes; behaviour map; publisher details; expose a group; Suggest a feature; release test phase | `docs/archive/release-2.3.1.md` |
-| **2.4** (in progress, 25 of 44 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
+| **2.4** (in progress, 28 of 44 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
 
-## Where we are (2026-12-04)
+## Where we are (2026-12-15)
 
 - **v2.3.1** is the latest release (2026-10-14). **v2.4.0-rc1** is published as a pre-release (2026-10-21 20:38, commit `6b9d12e`): the four zips, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`, so the first signed release.
 - **`main` = `origin/main` at `6b9d12e`** ("Release candidate 2.4.0-rc1", 2026-10-21 20:14), CI green. Up to `afa32f5` (2026-10-19 21:33), Since `2088a68`:
@@ -74,7 +74,11 @@ Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretar
 - `53fba41` **step 43 (TW-13) claimed 11-05 21:54, never finished:** its work sits uncommitted in the tree, last touched 11-05 22:04 (`search.py`, `qtui/sections.py`, `qtui/shell.py`, `qtui/stylesheet.py`, `BEHAVIOUR.md`, `qt_smoke.py`, `test_ryos.py`; +290 −29). Waits for Vũ: resume or discard.
 - `08a42a6` **devflow adopted for real** (12-04 22:49): profile and config refreshed, `docs/architecture/`, CI's `harness` job replaced by the devflow job; `add-ryos-feature`, `fix-ryos-bug`, `ryos-secretary`, four `ryos-*` agents, `session_start.py`, `harness_checks.py` retired; `release-ryos`, `ryos-tester`, `ryos-reviewer` and RYOS's `guard.py` kept until 2.4.0 ships. CI on it running at 23:00.
 - **Not yet in the plan from the 11-05 step 33 answers:** the planner's refreshed Files lines and lanes, and the two new steps (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes). Step 33 stays open until they land.
-- **Next:** settle step 43's uncommitted work; then 44 (SM-13); step 33's refresh before the B and C lanes go parallel; meanwhile 17 can run alone on `main`.
+- `a92f261`, `569bf43` **steps 41 and 12 rows marked done** (12-05). `4eea44e`: the open 2.4 steps name `/devflow:add-feature`.
+- `f14a33f` **TW-13 fixed** (step 43, 12-05; the stopped tab's uncommitted work taken over, no fresh design pass): a group page with no match lists the groups that have one; `b9b6aad` moves step 42's close-all tests back into `TestOutputPanelRules`.
+- `74a085e` **failure patterns: editor and highlights** (step 17, 12-05 12:01, CI green): the script dialog's patterns box and common-set tick, the CLI, matched lines highlighted.
+- `57ed4b7` **UI refresh U2 merged** (PR #37, 12-11 13:41, branch `ui-refresh`; not a 2.4 step): full rows lead with a kind tile, the outcome sits in a fixed-width slot, Run is an outlined circle until hovered or focused (RC-37, `qt_smoke::check_quiet_run_and_kind_tile`). It also adds **`docs/plans/ui-refresh.md`**, a third plan, marked "not yet approved", whose own draft assumed it would land **after** 2.4.0 is promoted; its Status table still says U2 waits for Vũ's yes. **Waits for Vũ:** which release the UI refresh belongs to (see Releases: only two plans).
+- **Next:** step 44 (SM-13, the last of 42 → 43 → 44, before the B and C lanes); step 33's refresh before the lanes go parallel; then 18.
 - **Self-update is untested for real:** steps 4–10 each note "not run against real GitHub or a frozen build". Steps 11 and 12 are the first real tests.
 
 ## v2.4, by step
@@ -95,11 +99,12 @@ Kept by the secretary (`/devflow:manage-project` in Claude Code; `/ryos-secretar
 | 40 | No publish without a passing release_check; portable zip | ✅ `299cd5a`, `723302a` |
 | 41 | Fix the maximised-layout hang (#33, #35) | closed as CNR (Vũ, 11-05): defects A and B and logging in `a5f5547`; the hang never reproduced |
 | — | Python 3.14 for frozen builds; devflow adopted | ✅ `5a0512c`, `510d27e` (not plan steps) |
-| 42–44 | Fix #36, TW-13, SM-13 (one tab, in order) | 42 ✅ `44b91e0`; 43 claimed 11-05, work uncommitted in the tree; 44 — |
+| 42–44 | Fix #36, TW-13, SM-13 (one tab, in order) | 42 ✅ `44b91e0`; 43 ✅ `f14a33f`; 44 — |
 | 13–15 | Backlog | ✅ `e040990`, `3c0e0a5`, `2d9175e`; found TW-13 and SM-13 bugs |
 | 34 | Frozen builds in CI | ✅ `1f52ecb`, `ecdc290` (nightly green) |
 | — | Red CI on `73a61e1` | fixed `bb1c11b`, `e33f2c8` |
-| 16–24, 36 | B and C (lanes decided at step 33); type checks alongside | 16 ✅ `49cd2ad`; rest — |
+| 16–24, 36 | B and C (lanes decided at step 33); type checks alongside | 16 ✅ `49cd2ad`; 17 ✅ `74a085e`; rest — |
+| — | UI refresh U2 (PR #37), outside the plans | merged `57ed4b7`; its plan `ui-refresh.md` not approved, release not decided |
 | — | devflow adopted, RYOS's own skills retired | ✅ `08a42a6` (not a plan step) |
 | 25–28 | D: secrets, then triggers | — |
 | 29, 30 | Test phase (with two RC-to-RC updates); release | — |
@@ -118,10 +123,10 @@ Since `08a42a6` (2026-12-04): devflow's `/devflow:manage-project` and `devflow:p
 - **OP-15:** "Clear output between runs" did nothing → fixed, 2.4 step 1 (`685d5aa`).
 - **GR-33:** a scheduled run outside its group's base folder got the outside-folder note → fixed, 2.4 step 2 (`2e9867c`).
 - **SM-16:** starring, or maximising with full rows, left select mode → fixed, 2.4 step 3 (`2a9c973`).
-- **TW-13:** the no-match hint's links to other groups are missing from the Qt window since v2.0.0 → found at 2.4 step 14 (`3c0e0a5`), step 43 (claimed, uncommitted).
+- **TW-13:** the no-match hint's links to other groups are missing from the Qt window since v2.0.0 → found at 2.4 step 14 (`3c0e0a5`), fixed at step 43 (`f14a33f`).
 - **SM-13:** with a search active, Select All ticks the hidden rows and Run/Delete selected act on them → found at 2.4 step 15 (`2d9175e`), step 44.
 
-## Open GitHub issues (checked 2026-12-04 23:00; nothing new since 11-05)
+## Open GitHub issues (checked 2026-12-15 14:35; nothing new since 11-05)
 
 | # | Title | Where |
 |---|---|---|
