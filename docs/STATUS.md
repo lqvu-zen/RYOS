@@ -11,7 +11,7 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 
 ## Working practices
 
-- **Coding sessions:** one fresh conversation per plan step (`Ctrl+Shift+Esc`, *Open in New Tab*), on **Sonnet 5.5, Medium**; **High** for the release test phase and the release. Planning sessions run on **Opus 5.5, High**. The agents' models come from the devflow model board (`.claude/devflow.json`), whatever the main thread uses. The prompt to continue, which names no plan file: `/devflow:next-step`, or the long form:
+- **Coding sessions:** one fresh conversation per plan step (`Ctrl+Shift+Esc`, *Open in New Tab*), on **Sonnet 5.5, Medium**; **High** for the release test phase and the release. The secretary's tab runs on Sonnet 5.5, Medium too (12-15); planning goes to the `devflow:planner` agent. The agents' models come from the devflow model board (`.claude/devflow.json`), whatever the main thread uses. The prompt to continue, which names no plan file: `/devflow:next-step`, or the long form:
   > Read docs/STATUS.md to find the current plan, then continue with its next open step in Order that is not already in progress. Claim it first, and update the Status table when it's done.
 
   A second tab beside another uses the "second tab" prompt in `docs/PROMPTS.md`, which names its step.
@@ -75,6 +75,7 @@ Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by ste
 
 ## Decision log
 
+- 2026-12-15 14:56: **A minimal model board** (Vũ): designer (features) Sonnet, medium; tester Sonnet, medium; project-manager readers Haiku; brainstorm voices Sonnet, medium; every tab's orchestrator Sonnet, medium (this one included). Unchanged: locator Haiku, implementer Sonnet, medium, and at their floors the diagnosis, escalated implementer, reviewer and planner on Opus, medium. The Opus reviewer is what keeps it effective; a risky step can still take Opus with a `**Model:**` line. The board lives in `.claude/devflow.json`, so a coding tab makes the change.
 - 2026-12-15 14:53: **UI refresh decisions R6–R12 approved as drafted** (Vũ): 6 px radius, split `+ Script`, pills All–groups–+, base folder in the status bar, Quick Run from the search box, the folded output summary, the four-field script dialog with Advanced. Clears step 45's Gate.
 - 2026-12-15 15:10: **The UI refresh joins 2.4, ahead of the rest** (Vũ): U1 and U3–U6 become steps 45–49, before 44 (SM-13) and every B, C and D step not yet started; `ui-refresh.md` becomes the 2.4 brief `release-2.4.0-ui-brief.md`. 2.4 grows by five steps.
 - 2026-12-15 14:45: **Lighter devflow, same checks** (Vũ): (1) STATUS.md keeps only the current picture; history lives in git (`e17273e`); (2) fewer agents on small steps, with the reviewer and the verify commands kept on every step: a change to the devflow plugin, designed in its own session and approved by Vũ before RYOS uses it; (3) the UI refresh runs on that lighter track once its release is decided.
