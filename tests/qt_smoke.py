@@ -8512,6 +8512,28 @@ def check_failure_highlights(app):
           "kept right by Errors only and the cap, and tagged from a real run")
 
 
+def check_runs_on_fusion(app):
+    """ST-14: the app runs on Fusion, and qt_app puts it back on an
+    application that already exists. Offscreen Qt starts on Fusion anyway, so
+    the check first moves the app to another style."""
+    from ryos.qtui.main import qt_app
+    before = len(PROBLEMS)
+    if app.style().name() != "fusion":
+        PROBLEMS.append(f"style: the app runs on {app.style().name()!r}, not Fusion")
+    QApplication.setStyle("Windows")
+    if app.style().name() != "windows":
+        PROBLEMS.append("style: the check could not move the app off Fusion, "
+                        f"it is on {app.style().name()!r}")
+    again = qt_app()
+    if again is not app:
+        PROBLEMS.append("style: qt_app() made a second application")
+    if app.style().name() != "fusion":
+        PROBLEMS.append("style: qt_app() did not put an existing app back on "
+                        f"Fusion, it is on {app.style().name()!r}")
+    if len(PROBLEMS) == before:
+        print("  [ok] style: Fusion, re-applied to an existing app")
+
+
 def main() -> int:
     print("RYOS Qt smoke starting...")
     import os
@@ -8520,12 +8542,14 @@ def main() -> int:
     from ryos import quickrun_index
     quickrun_index.QR_INDEX_DIR = Path(tempfile.mkdtemp(prefix="ryos-qr-"))
     real_log = _real_log_state()
-    app = QApplication(sys.argv)
+    from ryos.qtui.main import qt_app
+    app = qt_app(sys.argv)
     global SMOKE_ORIGIN
     home = _smoke_screen(app).availableGeometry()
     SMOKE_ORIGIN = (home.x(), home.y())
     app._smoke_keeper = _KeepOnSmokeScreen(app, home)   # held for the run
     print(f"  (windows on the screen at {SMOKE_ORIGIN}, {home.width()}x{home.height()})")
+    check_runs_on_fusion(app)
     seeds = _all_seeds()
     check_every_theme_generates(seeds)
     check_a_short_palette_is_refused()

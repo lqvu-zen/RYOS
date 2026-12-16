@@ -34,9 +34,9 @@ os.environ["RYOS_ALLOW_MULTIPLE"] = "1"
 
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont, QImage, QPainter  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from ryos.qtui.main import qt_app  # noqa: E402
 
-APP = QApplication.instance() or QApplication(sys.argv)
+APP = qt_app(sys.argv)
 HIDDEN = Qt.WidgetAttribute.WA_DontShowOnScreen
 
 

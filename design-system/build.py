@@ -367,13 +367,13 @@ def build_tokens() -> dict:
             ],
         },
         "radius": {
-            "note": ("RYOS is near-square, with one exception: things you choose or "
-                     "press on their own are pills. No shadows; separation comes from a "
+            "note": ("Structure is one value, 6px; things you choose or press on their own are pills. "
+                     "No shadows; separation comes from a "
                      "hairline, a fill or the rail."),
             "tokens": [
                 {"name": "radius-panel", "value": "6px", "usage": "A section's panel; its first and last rows round their outer corners with it (5px, inside the hairline), and so does a row's kind tile."},
-                {"name": "radius-card", "value": "4px", "usage": "The update banner, the quiet buttons' hover box."},
-                {"name": "radius-control", "value": "3px", "usage": "Text fields, drop-downs, spin boxes, dialog buttons."},
+                {"name": "radius-card", "value": "6px", "usage": "Boxes: the Activity bar's boxes, a step card, the Last run box, the Options tab page; the quiet buttons' hover box."},
+                {"name": "radius-control", "value": "6px", "usage": "Text fields, drop-downs, spin boxes, lists, dialog and header buttons, the group picker."},
                 {"name": "radius-pill", "value": "50%", "usage": "Half the height: group pills, output tab pills, favourite chips, preset chips -- and Run, a circle."},
                 {"name": "radius-none", "value": "0", "usage": "The header bar, section headings, rows inside a panel, the output panel."},
                 {"name": "radius-icon", "value": "24%", "usage": "The application icon's rounded rectangle only (make_icon.py). Not a UI value."},

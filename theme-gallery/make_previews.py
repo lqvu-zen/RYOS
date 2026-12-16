@@ -104,9 +104,9 @@ def _preview(app, db, theme_id: str, customs: dict, out: Path) -> None:
 
 
 def main() -> None:
-    from PySide6.QtWidgets import QApplication
+    from ryos.qtui.main import qt_app
     from ryos.themes import load_user_themes, theme_choices
-    app = QApplication.instance() or QApplication([])
+    app = qt_app([])
     themes = _themes()
     customs = load_user_themes(HERE)
     by_name = {name: tid for tid, name in theme_choices(customs)}

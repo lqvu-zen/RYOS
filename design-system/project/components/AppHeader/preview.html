@@ -11,7 +11,7 @@
   .muted { color:var(--muted_fg); font-size:12px; }
   .mono { font-family:var(--font-mono); }
   /* A row: one of a panel's, a 3px rail down its left edge. */
-  .panel { background:var(--card_bg); border:1px solid var(--border); border-radius:4px;
+  .panel { background:var(--card_bg); border:1px solid var(--border); border-radius:6px;
            overflow:hidden; }
   .row { display:flex; align-items:center; gap:8px; padding:10px 12px;
          border-left:3px solid var(--accent); border-bottom:1px solid var(--border); }
@@ -40,7 +40,7 @@
   .runb.retry { background:var(--error); color:var(--error_fg); }
   .compact .runb { width:26px; height:26px; }
   .cell { width:32px; height:28px; display:flex; align-items:center; justify-content:center;
-          border-radius:4px; flex:none; }
+          border-radius:6px; flex:none; }
   .cell:hover { background:var(--accent_wash); }
   .preset { font-family:var(--font-mono); font-size:12px; color:var(--tab_selected_fg); }
   .pill { display:inline-flex; align-items:center; height:28px; padding:0 13px;
@@ -50,13 +50,13 @@
              font-weight:700; }
   .pill:not(.on):hover { background:var(--tab_inactive_hover); }
   .btn { display:inline-flex; align-items:center; gap:6px; padding:5px 12px;
-         border-radius:3px; border:1px solid var(--control_edge);
+         border-radius:6px; border:1px solid var(--control_edge);
          background:var(--btn_neutral_bg); color:var(--neutral_fg); font:inherit; }
   .btn.primary { background:var(--accent); border-color:var(--accent);
                  color:var(--primary_fg); }
-  .link { color:var(--tab_selected_fg); font-weight:600; padding:4px 6px; border-radius:4px; }
+  .link { color:var(--tab_selected_fg); font-weight:600; padding:4px 6px; border-radius:6px; }
   .link:hover { background:var(--accent_wash); }
-  .field { background:var(--card_bg); border:1px solid var(--border); border-radius:3px;
+  .field { background:var(--card_bg); border:1px solid var(--border); border-radius:6px;
            padding:5px 7px; color:var(--name_fg); }
   .field.focus { border-color:var(--accent); }
   .placeholder { color:var(--muted_fg); }
@@ -65,9 +65,9 @@
 .hdr { display:flex; align-items:center; gap:4px; width:640px; padding:6px 10px 6px 14px;
        background:var(--header_bg); color:var(--header_fg); }
 .brand { font-size:17px; font-weight:700; margin:0 10px 0 4px; }
-.menu { padding:4px 8px; border-radius:4px; }
+.menu { padding:4px 8px; border-radius:6px; }
 .menu:hover, .hb:hover { background:color-mix(in srgb, var(--header_bg) 86%, var(--header_fg)); }
-.hb { padding:5px 10px; border:1px solid var(--header_edge); border-radius:4px; font-weight:600; }
+.hb { padding:5px 10px; border:1px solid var(--header_edge); border-radius:6px; font-weight:600; }
 .hb.primary { background:var(--accent); border-color:var(--accent); color:var(--primary_fg); }
 </style>
 

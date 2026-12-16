@@ -35,9 +35,7 @@ typography:
     fontSize: 9pt
     fontWeight: 400
 rounded:
-  sm: 3px
-  md: 4px
-  lg: 6px
+  md: 6px
   pill: 16px
 spacing:
   sm: 4px
@@ -51,7 +49,7 @@ components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.surface}"
-    rounded: "{rounded.sm}"
+    rounded: "{rounded.md}"
   button-primary-hover:
     backgroundColor: "{colors.secondary}"
   card:
@@ -91,7 +89,7 @@ None: cards are flat with a 1 px `border`; hover changes the background.
 
 ## Shapes
 
-`sm` (3 px) on buttons, `md` (4 px) on inputs and the quiet buttons' hover box, `lg` (6 px) on a section's panel, its first and last rows and a row's kind tile, `pill` (16 px) on the Run button.
+`md` (6 px) on every structure corner: buttons, fields, lists, a section's panel, the Activity and step boxes, a row's kind tile and the quiet buttons' hover box; a panel's first and last rows round their outer corners 5 px, inside its hairline. `pill` (16 px, half the height of the tallest pill) on Run, tab pills, chips and preset cards. A corner never exceeds half its control's height: Qt then draws it square (#11).
 
 ## Components
 
@@ -112,7 +110,7 @@ Run button, row (normal, compact, favourite chip), group tab, output panel, Quic
 | Platform | Ships | Unit | Notes |
 |---|---|---|---|
 | web | no | | |
-| desktop | yes | pt for text, px for geometry | Windows 11; Qt widgets via PySide6; multi-monitor |
+| desktop | yes | pt for text, px for geometry | Windows 11; Qt widgets via PySide6 on Qt's Fusion style, with the stylesheet drawn over it; multi-monitor |
 | mobile | no | | |
 | game | no | | |
 

@@ -21,6 +21,20 @@ _log = get_logger("qtui.main")
 
 TITLE = f"RYOS v{__version__} — Run Your Own Scripts"
 MIN_HEIGHT = 320
+APP_STYLE = "Fusion"
+
+
+def qt_app(argv=None):
+    """The QApplication, made if there is none, always on Qt's Fusion style.
+
+    The stylesheet is drawn over Fusion, never the native Windows style, so
+    the window, the smokes and the screenshot driver all start through this.
+    """
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(
+        list(argv if argv is not None else sys.argv))
+    app.setStyle(APP_STYLE)
+    return app
 
 
 class RegistryStartup:
@@ -69,7 +83,6 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
     data, themes and settings -- and inspect the window it produces.
     """
     from PySide6.QtGui import QIcon
-    from PySide6.QtWidgets import QApplication
 
     from ..db import ScriptDB
     from ..history import prune_run_history
@@ -88,8 +101,7 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
         # Groups the windows under RYOS in the taskbar, not under python.exe.
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             "RYOS.RunYourOwnScripts")
-    app = QApplication.instance() or QApplication(
-        list(argv if argv is not None else sys.argv))
+    app = qt_app(argv)
     app.setApplicationName("RYOS")
     # Hiding to the tray hides the last window; that must not end the app.
     app.setQuitOnLastWindowClosed(False)

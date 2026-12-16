@@ -1200,6 +1200,14 @@ def run_both(args) -> int:
     return 0 if all(c == 0 for c, _t in codes.values()) else 1
 
 
+def check_runs_on_fusion(app) -> None:
+    name = app.style().name()
+    if name != "fusion":
+        problem(f"the window was built on {name}, not Fusion")
+    else:
+        ok("start-up: the window runs on Fusion")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--visible", action="store_true",
@@ -1264,13 +1272,13 @@ def main() -> int:
         return settings
 
     from ryos.db import ScriptDB
-    from ryos.qtui.main import build
+    from ryos.qtui.main import build, qt_app
     work = tmp / "work"
     project = make_files(work)
     # Where the window is at the moment it first shows: it must already be
     # where it belongs, not at Qt's default spot on the primary screen.
     from PySide6.QtCore import QEvent, QObject
-    from PySide6.QtWidgets import QApplication, QMainWindow
+    from PySide6.QtWidgets import QMainWindow
     shown_at: list = []
 
     class _FirstShow(QObject):
@@ -1281,9 +1289,14 @@ def main() -> int:
                                  obj.screen().name() if obj.screen() else None))
             return False
     first_show = _FirstShow()
-    app0 = QApplication.instance() or QApplication(sys.argv)
+    app0 = qt_app(sys.argv)
+    app0.setStyle("Windows")
+    if app0.style().name() != "windows":
+        problem("the check could not move the app off Fusion, "
+                f"it is on {app0.style().name()}")
     app0.installEventFilter(first_show)
     app, win = build(settings=load_settings(), show=True)
+    check_runs_on_fusion(app)
     app.removeEventFilter(first_show)
     s = Session(app, win, ScriptDB(), work)
     s.visible = args.visible

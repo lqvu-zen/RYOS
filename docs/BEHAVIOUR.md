@@ -400,6 +400,7 @@ and the test that guards it, or **untested**.
 | **ST-11** The bundled and gallery themes load and import. | W | `test_ryos::TestBundledThemes`, `test_ryos::TestThemeGallery`, `test_ryos::TestBaseThemes` |
 | **ST-12** The chosen theme survives a restart. | W | `session_smoke::step_restart` |
 | **ST-13** The "Write a log file" and "Log script output too" options. | W | `test_ryos::TestLogOptions` (file on/off, level, script output, the run host passing it); `qt_smoke::check_startup_and_log_options` (saved options reach the logging setup) |
+| **ST-14** The app runs on Qt's Fusion style, set by one call (`ryos.qtui.main.qt_app`) that start-up, `qt_smoke`, `session_smoke` and the screenshot driver all use, and that re-applies it to an application that already exists; the stylesheet draws over Fusion, not the native Windows style. Structure corners (buttons, fields, lists, panels, boxes, the quiet buttons' hover box) are 6 px; pills stay half their height (GR-08). | N C F A D S R W T | `qt_smoke::check_runs_on_fusion`, `session_smoke::check_runs_on_fusion`, `qt_smoke::check_pill_corners` |
 
 ## 16. Data and storage
 

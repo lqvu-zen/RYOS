@@ -11,8 +11,8 @@ widget reads. Design to the token names below and your work themes itself.
 
 **Flat, near-square, hairlined -- except what you choose.** Nothing casts a
 shadow. Structure is square or nearly so: a section is one panel
-(`radius-card`, 4px) whose rows share it, split by a `hairline`; fields and
-dialog buttons are `radius-control` (3px). The things you pick or press on
+(`radius-panel`, 6px) whose rows share it, split by a `hairline`; fields,
+dialog buttons and boxes are `radius-control` / `radius-card` (6px). The things you pick or press on
 their own -- group pills, output tab pills, favourite chips, preset chips,
 and Run -- are pills (`radius-pill`, half their height).
 

@@ -290,7 +290,7 @@ QPushButton {{
     background: {c['btn_neutral_bg']};
     color: {d['neutral_fg']};
     border: 1px solid {d['control_edge']};
-    border-radius: 3px;
+    border-radius: 6px;
     padding: 5px 12px;
 }}
 QPushButton:hover {{ background: {c['btn_neutral_hover']}; color: {d['neutral_hover_fg']}; }}
@@ -324,7 +324,7 @@ QPushButton:default {{ border: none; }}
    or an emoji, which each draw in their own style and colour. */
 QPushButton#quiet {{
     background: transparent; border: none; color: {d['muted_fg']};
-    border-radius: 4px; padding: 4px 8px; min-height: 24px;
+    border-radius: 6px; padding: 4px 8px; min-height: 24px;
 }}
 QPushButton#quiet:hover {{ background: {c['accent_wash']}; color: {c['name_fg']}; }}
 /* Quiet: an icon in the muted ink, boxed only under the pointer, so Run --
@@ -332,7 +332,7 @@ QPushButton#quiet:hover {{ background: {c['accent_wash']}; color: {c['name_fg']}
 QFrame#card QPushButton {{
     background: transparent;
     border: none;
-    border-radius: 4px;
+    border-radius: 6px;
     padding: 2px 0;
     min-height: 28px;
 }}
@@ -346,7 +346,7 @@ QFrame#card QPushButton#paramPick {{
     background: transparent;
     color: {d['tab_selected_fg']};
     border: none;
-    border-radius: 3px;
+    border-radius: 6px;
     /* A 24 px target, though it reads as a word (WCAG 2.5.8). */
     min-height: 24px;
     padding: 0 6px;
@@ -360,7 +360,7 @@ QFrame#card QPushButton#paramPick:hover {{ background: {c['accent_wash']}; }}
    like a section panel (Options is the one plain QTabWidget). */
 QTabWidget::pane {{
     border: 1px solid {c['border']};
-    border-radius: 4px;
+    border-radius: 6px;
     background: {c['card_bg']};
 }}
 QTabWidget::tab-bar {{ left: 0; }}
@@ -450,7 +450,7 @@ QPushButton#stepChip {{
     background: transparent;
     color: {d['step_fg']};
     border: 1px solid {c['border']};
-    border-radius: 4px;
+    border-radius: 6px;
     padding: 2px 8px;
     font-weight: 600;
     min-height: 0;
@@ -498,7 +498,7 @@ QPlainTextEdit#envEdit {{
     background: {c['card_bg']};
     color: {c['name_fg']};
     border: 1px solid {c['border']};
-    border-radius: 3px;
+    border-radius: 6px;
     font-family: Consolas, "Courier New", monospace;
 }}
 QPlainTextEdit#envEdit:focus {{ border: 1px solid {c['accent']}; }}
@@ -508,7 +508,7 @@ QLineEdit, QComboBox, QSpinBox {{
     background: {c['card_bg']};
     color: {c['name_fg']};
     border: 1px solid {c['border']};
-    border-radius: 3px;
+    border-radius: 6px;
     padding: 4px 6px;
     selection-background-color: {c['accent']};
 }}
@@ -546,7 +546,7 @@ QListView {{
     background: {c['card_bg']};
     color: {c['name_fg']};
     border: 1px solid {c['border']};
-    border-radius: 3px;
+    border-radius: 6px;
 }}
 /* A check box reads as a box whether ticked or not, on every theme. */
 QCheckBox::indicator, QRadioButton::indicator {{
@@ -574,7 +574,7 @@ QStatusBar {{ background: {c['status_bg']}; color: {d['status_fg']}; }}
 /* The suggestion and bug-report buttons at the status bar's end: icons, quiet
    until the pointer or the keyboard is on them. */
 QPushButton#statusBug, QPushButton#statusSuggest {{
-    background: transparent; border: none; border-radius: 4px; padding: 0;
+    background: transparent; border: none; border-radius: 6px; padding: 0;
     min-width: 24px; max-width: 24px; min-height: 24px; max-height: 24px;
 }}
 QPushButton#statusBug:hover, QPushButton#statusBug:focus,
@@ -619,7 +619,7 @@ QFrame#appHeader QPushButton {{
     background: transparent;
     color: {d['header_fg']};
     border: 1px solid {d['header_edge']};
-    border-radius: 4px;
+    border-radius: 6px;
     padding: 5px 10px;
     font-weight: 600;
 }}
@@ -633,7 +633,7 @@ QFrame#appHeader QPushButton#primary:hover {{
     border-color: {c['accent2']};
 }}
 QMenuBar#appMenu {{ background: transparent; color: {d['header_fg']}; }}
-QMenuBar#appMenu::item {{ background: transparent; padding: 4px 8px; border-radius: 4px; }}
+QMenuBar#appMenu::item {{ background: transparent; padding: 4px 8px; border-radius: 6px; }}
 QMenuBar#appMenu::item:selected, QMenuBar#appMenu::item:pressed {{
     background: {header_hover};
 }}
@@ -688,7 +688,7 @@ QLabel#detailHeading {{
 QPushButton#detailLink, QPushButton#detailStar {{
     background: transparent;
     border: none;
-    border-radius: 4px;
+    border-radius: 6px;
     color: {d['tab_selected_fg']};
     font-weight: 600;
     padding: 7px 12px;
@@ -726,7 +726,7 @@ QSplitter#outerSplit::handle {{ background: {c['border']}; width: 1px; }}
    min-height would override the button's fixed size. */
 QFrame#rail {{ background: {c['card_bg']}; border-right: 1px solid {c['border']}; }}
 QPushButton#railButton {{
-    background: transparent; border: none; border-radius: 8px; padding: 0;
+    background: transparent; border: none; border-radius: 6px; padding: 0;
     min-width: 40px; max-width: 40px; min-height: 40px; max-height: 40px;
 }}
 QPushButton#railButton:hover {{ background: {c['tab_inactive_hover']}; }}
@@ -734,7 +734,7 @@ QPushButton#railButton[on="true"] {{ background: {c['accent_wash']}; }}
 /* Maximised, the group pills give way to this: the group's name, a field. */
 QPushButton#groupPicker {{
     background: {c['card_bg']}; color: {c['name_fg']};
-    border: 1px solid {d['control_edge']}; border-radius: 3px;
+    border: 1px solid {d['control_edge']}; border-radius: 6px;
     padding: 6px 10px; text-align: left; font-weight: 700;
 }}
 QPushButton#groupPicker:hover {{ background: {c['card_hover']}; }}
@@ -746,10 +746,10 @@ QLabel#railBadge {{
    list's sections, each line a quiet button that shows its item. */
 QLabel#activityTitle {{ color: {c['name_fg']}; font-size: 10pt; font-weight: 700; }}
 QFrame#activityBox {{
-    background: {c['card_bg']}; border: 1px solid {c['border']}; border-radius: 4px;
+    background: {c['card_bg']}; border: 1px solid {c['border']}; border-radius: 6px;
 }}
 QPushButton#activityRow {{
-    background: transparent; border: none; border-radius: 3px; padding: 0;
+    background: transparent; border: none; border-radius: 6px; padding: 0;
     text-align: left;
 }}
 QPushButton#activityRow:hover {{ background: {c['card_hover']}; }}
@@ -758,7 +758,7 @@ QFrame#activityBox QLabel {{ background: transparent; }}
 /* The detail pane's Overview: a pipeline's steps as cards, a script's
    presets as pills that also run, and the last run in a box of its own. */
 QFrame#stepCard, QFrame#lastRun {{
-    background: {c['card_bg']}; border: 1px solid {c['border']}; border-radius: 4px;
+    background: {c['card_bg']}; border: 1px solid {c['border']}; border-radius: 6px;
 }}
 QFrame#stepCard QLabel, QFrame#lastRun QLabel {{ background: transparent; }}
 QLabel#stepName {{ color: {c['name_fg']}; font-size: 11pt; font-weight: 700; }}
