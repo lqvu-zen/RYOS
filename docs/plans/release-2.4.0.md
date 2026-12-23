@@ -781,7 +781,8 @@ Use `/devflow:add-feature`.
 
 ### 49 — UI refresh U6: docs and screenshots
 _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ After 45–48 the tutorial's screenshots, the README image and the design system describe the old look.
-**Files:** `docs/DESIGN.md`, `design-system/build.py`, `design-system/project/README.md`, `design-system/project/tokens.json`, the tutorial pages and their screenshots (through the `ryos-tutorial-generator` skill), `README.md` (its image).
+**Files:** `docs/DESIGN.md`, `design-system/build.py`, `design-system/project/README.md`, `design-system/project/tokens.json`, the tutorial pages and their screenshots (through the `ryos-tutorial-generator` skill), `README.md` (its image), `.claude/devflow.md` (§ Where things live, the skill's path).
+The skill was moved to `.claude/skills-disabled/ryos-tutorial-generator/` on 2026-12-21 (`166cb4c`), so it no longer loads: move it back under `.claude/skills/`, or run its scripts from where it is, and make `.claude/devflow.md` name the path that results.
 **Done when:**
 - every tutorial screenshot is retaken from the real window and the steps match the new header, Quick Run and script dialog;
 - `design-system/build.py --check` passes; `DESIGN.md` names the split button, the folded output bar and the Advanced fold;
