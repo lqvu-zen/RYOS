@@ -63,7 +63,7 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | # | Title | Where |
 |---|---|---|
 | 35 | App stuck in fullscreen (maximised) again; Task Manager shows six RYOS processes (2.4.0-rc1, windows-ai, compact). No steps; the log ends with normal runs, no error. | 2.4 step 41 closed as CNR (11-05); defects A and B fixed in `a5f5547`; issue still open on GitHub |
-| 34 | Suggestion: create a script from text only, without a .bat or .ps1 file (2.4.0-rc1) | not decided; waits for Vũ (2.4 or later) |
+| 34 | Suggestion: create a script from text only, without a .bat or .ps1 file (2.4.0-rc1) | after 2.4 (12-23); in no plan yet; issue open |
 | 33 | App stuck after right-click > Edit on a pipeline in the maximised layout (2.3.1, windows-ai, compact). Log has no error. | 2.4 step 41 closed as CNR (as #35); issue still open on GitHub |
 | 32 | Suggestion: check a run's status from MCP (a long pipeline looked hung to Claude); owner adds "anything to show in the RYOS app?" | 2.4 steps 20 (keep run output), 21 (agents read history, progress) and 22 (CLI and agent runs show in the window) |
 
@@ -77,6 +77,7 @@ Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by ste
 
 ## Decision log
 
+- 2026-12-23 22:16: **#34 (create a script from text only) goes after 2.4** (Vũ): not part of 2.4's scope; it waits for the next release plan.
 - 2026-12-15 14:56: **A minimal model board** (Vũ): designer (features) Sonnet, medium; tester Sonnet, medium; project-manager readers Haiku; brainstorm voices Sonnet, medium; every tab's orchestrator Sonnet, medium (this one included). Unchanged: locator Haiku, implementer Sonnet, medium, and at their floors the diagnosis, escalated implementer, reviewer and planner on Opus, medium. The Opus reviewer is what keeps it effective; a risky step can still take Opus with a `**Model:**` line. The board lives in `.claude/devflow.json`, so a coding tab makes the change.
 - 2026-12-15 14:53: **UI refresh decisions R6–R12 approved as drafted** (Vũ): 6 px radius, split `+ Script`, pills All–groups–+, base folder in the status bar, Quick Run from the search box, the folded output summary, the four-field script dialog with Advanced. Clears step 45's Gate.
 - 2026-12-15 15:10: **The UI refresh joins 2.4, ahead of the rest** (Vũ): U1 and U3–U6 become steps 45–49, before 44 (SM-13) and every B, C and D step not yet started; `ui-refresh.md` becomes the 2.4 brief `release-2.4.0-ui-brief.md`. 2.4 grows by five steps.
