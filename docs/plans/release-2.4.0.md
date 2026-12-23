@@ -751,6 +751,8 @@ Use `/devflow:add-feature`.
 
 **Needs:** 45
 
+**Tried:** 2026-12-23, designer (Opus) plan for step 46, not built: it puts All first among the pills (`insertTab(0)`), so `GroupTabBar._place_trailing` and `sizeHint` in `ryos/qtui/dragdrop.py` must change, and it adds one test to `tests/test_ryos.py`; neither file is on the Files line, and deciding without asking never widens it. The design also corrects GR-07 (Ungrouped snaps back to the end, it is not draggable) and moves the search box's placeholder to `ryos/sections.py`. Maintainer: add `ryos/qtui/dragdrop.py` and `tests/test_ryos.py` to the Files line (or say to keep All last), then rerun the step; the design is to be redone by a new designer, it was not saved.
+
 ### 47 — UI refresh U4: an output summary when the panel is folded
 _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ Brief R11. The panel starts folded with a Show output toggle (`MainWindow._build_output`, `ryos/qtui/shell.py:697`; `set_output_expanded` `:784`; OP-07); the wording lives in `ryos/outputpanel.py` (`SHOW_OUTPUT`, `HIDE_OUTPUT`). The folded bar says nothing about what ran.
 **Touches:** OP-07, OP-12, OP-17; surfaces W N C D.
@@ -896,7 +898,7 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 43 Fix TW-13 hint links to other groups | done 2026-12-05 in `f14a33f` (stopped tab's work taken over; no fresh design pass): each group page with no match lists the groups that have one (`GroupPage.show_found_in`, `search.match_counts`/`compute_hint`), a click opens that group with the search kept; no ✕ (`compute_hint`'s `dismissed` has no app caller); after review: accent focus edge and pressed state, links follow a tab drag, `search.link_text` used. `qt_smoke::check_search_hint_links` (normal, compact, maximised, select; red on the old code and without `show_found_in`), `TestSearchMatchCounts`, `TestHintWords`; TW-13, TW-14, § Escapes. Second review READY TO COMMIT. pytest 1667 + 1 skipped, ruff, mypy, qt_smoke, launch_smoke, session_smoke green. Step 42's misplaced tests repaired in `b9b6aad`. Not checked: pressed look, gallery themes, native Windows style |
 | 44 Fix SM-13 Select All with a search | — |
 | 45 UI U1 Fusion and the radius | done (`12755d7`): Fusion through `qt_app`, structure corners 6 px; needs a human: hover, focus, dialogs and a real window |
-| 46 UI U3 Header, pills, base folder, Quick Run | in progress (2026-12-23 22:18) |
+| 46 UI U3 Header, pills, base folder, Quick Run | stopped (2026-12-23): design needs `ryos/qtui/dragdrop.py` and `tests/test_ryos.py`, outside the Files line; maintainer widens it, see Tried |
 | 47 UI U4 Output summary when folded | — |
 | 48 UI U5 Script dialog | — |
 | 49 UI U6 Docs and screenshots | — |
