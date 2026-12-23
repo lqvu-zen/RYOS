@@ -898,7 +898,7 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 43 Fix TW-13 hint links to other groups | done 2026-12-05 in `f14a33f` (stopped tab's work taken over; no fresh design pass): each group page with no match lists the groups that have one (`GroupPage.show_found_in`, `search.match_counts`/`compute_hint`), a click opens that group with the search kept; no ✕ (`compute_hint`'s `dismissed` has no app caller); after review: accent focus edge and pressed state, links follow a tab drag, `search.link_text` used. `qt_smoke::check_search_hint_links` (normal, compact, maximised, select; red on the old code and without `show_found_in`), `TestSearchMatchCounts`, `TestHintWords`; TW-13, TW-14, § Escapes. Second review READY TO COMMIT. pytest 1667 + 1 skipped, ruff, mypy, qt_smoke, launch_smoke, session_smoke green. Step 42's misplaced tests repaired in `b9b6aad`. Not checked: pressed look, gallery themes, native Windows style |
 | 44 Fix SM-13 Select All with a search | — |
 | 45 UI U1 Fusion and the radius | done (`12755d7`): Fusion through `qt_app`, structure corners 6 px; needs a human: hover, focus, dialogs and a real window |
-| 46 UI U3 Header, pills, base folder, Quick Run | — |
+| 46 UI U3 Header, pills, base folder, Quick Run | in progress (2026-12-23 22:31) |
 | 47 UI U4 Output summary when folded | — |
 | 48 UI U5 Script dialog | — |
 | 49 UI U6 Docs and screenshots | — |
