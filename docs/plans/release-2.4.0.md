@@ -362,7 +362,7 @@ _Brief, part B3; P12._ A toolkit-free module over existing history: success rate
 
 **Needs:** 14, 15 (rows, the pane or the Running list; added 2026-10-19)
 
-**Tried:** (2026-12-25) the approved design built as planned (new `ryos/stats.py`): pytest 1694 passed, 1 failed (`TestMypyScopeIsCurrent::test_every_module_is_checked_or_excluded`, needs `"ryos/stats.py"` in `pyproject.toml`), ruff, mypy, `qt_smoke` and `session_smoke` passed.
+**Tried:** (2026-12-25) the approved design built as planned (new `ryos/stats.py`): pytest 1694 passed, 1 failed (`TestMypyScopeIsCurrent::test_every_module_is_checked_or_excluded`, needs `"ryos/stats.py"` in `pyproject.toml`), ruff, mypy, `qt_smoke` and `session_smoke` passed; (2026-12-25) with that line added, review 1 found the maximised pane keeping figures after Clear history, fixed by a `cleared` signal (pytest 1695 passed, 1 skipped, `qt_smoke` passed); review 2 confirmed the fix and blocked on the HI-04 row only.
 
 ### 20 — C1: keep each run's output
 _Needed by C1 and #32; P13._ Every run's output is written to `%APPDATA%\RYOS\runs\` as it arrives, capped and pruned with history retention. A history row links to it by a key known **at start**: `runs` rows are written only at completion (`db.py:115`), so this goes through a migration and a new accessor. The window and CLI share the writer through `JobHost`. Off in Options stops writing.
@@ -897,7 +897,7 @@ Step 50 (remove MCP) touches files across both lanes, so it runs alone, after 44
 | 16 B1 Failure patterns: rules, outcome | done 2026-11-05: `ryos/failurepatterns.py` (rules, `Watch` in the reader thread, wording); schema v11 (`failure_rules`, `scripts.fail_on_common`, `runs.failed_by`); `JobHost._launch` passes `fail_on` (none for a launcher), the controller records the hit on the history row and `job.failed_by`; footer, History, `ryos-cli history`, `run --json` and MCP `get_run` say why; PR-12 added, HI-01/03/09, PL-04/06/18, CLI-04, MCP-04, DB-01/02, RC-26 updated. Dialog editor, clone/copy/export: step 17. |
 | 17 B1 Failure patterns: editor, highlights | done 2026-12-05 (74a085e, CI green): script dialog box and common-set tick (a bad or empty-line-matching regex refused with its line); matched lines highlighted (`error_line` / `warning_line` from the reader thread), kept by Errors only; `ryos-cli edit --fail-on / --no-fail-on / --fail-on-common`; clone, copy and export (version 7) carry the rules; PR-13, `test_cli::TestEditRemoveExpose`, `qt_smoke::check_failure_highlights`. Reviewer suggestions not done: `--fail-on` accepts a blank or multi-line pattern; import does not check patterns from a file. Highlights seen off screen only. Not run: a frozen build |
 | 18 B2 Time left | done (d518218): time left from the median of the last 10 ok runs (from 3) on the Running list, Activity bar, status bar, detail pane, tray tooltip and MCP get_run; OP-22, TW-29, TW-28 added; retrying-step state not seen |
-| 19 B3 Stats | in progress (2026-12-25): Vũ allowed the `pyproject.toml` mypy line |
+| 19 B3 Stats | stopped (2026-12-25 00:57): built and green but uncommitted in the working tree (Vũ allowed the `pyproject.toml` mypy line); the second review has one blocker, `docs/BEHAVIOUR.md` HI-04 does not say the maximised pane follows a Clear; left: that sentence, review, commit; see Tried |
 | 20 C1 Keep each run's output | — |
 | 21 C1 + #32 Agents read history, progress | not needed: MCP is removed (step 50), maintainer's decision 2026-12-24 |
 | 22 #32 CLI and agent runs in the window | — |
