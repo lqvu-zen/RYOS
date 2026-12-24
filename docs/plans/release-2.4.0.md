@@ -765,6 +765,7 @@ _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the re
 Use `/devflow:add-feature`.
 
 **Needs:** 46 (same file, `shell.py`)
+**Tried:** 2026-12-24: built the designed `run_counts` / `folded_summary` and the `shell.py` summary in the working tree (uncommitted); stopped before verify because the shell refused the pytest and `qt_smoke.py` runs that set `QT_QPA_PLATFORM`, so only ruff and mypy ran (green).
 
 ### 48 — UI refresh U5: the script dialog, four fields and an Advanced fold
 _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ Brief R12: labels above the fields in one column (Name, Script file with Browse, Parameters with presets as chips under it, Group, Ask each run); interpreter, working folder, environment, agent access and failure patterns fold into Advanced, with a one-line summary when closed. The dialog is `ScriptDialog` (`ryos/qtui/scriptdialog.py:34`); its rules are in `ryos/scriptform.py` (`validate`, `param_options`, `bad_failure_line`, the relative-path helpers). Step 17 just added the failure-patterns box (PR-13). `tests/session_smoke.py` drives the dialog field by field.
@@ -899,6 +900,6 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 44 Fix SM-13 Select All with a search | — |
 | 45 UI U1 Fusion and the radius | done (`12755d7`): Fusion through `qt_app`, structure corners 6 px; needs a human: hover, focus, dialogs and a real window |
 | 46 UI U3 Header, pills, base folder, Quick Run | done (`4759c1e`, on `develop`, not pushed, no CI run): + Script split button, All-first pills, base folder in the status bar, Quick Run from the search box; pytest 1713 + 1 skipped, ruff, mypy, qt_smoke, session_smoke, launch_smoke green; reviewed READY TO COMMIT after one fix round; models as on the board; needs a human: Ctrl+K and hover on a real window; follow-ups: opening Quick Run shifts the list 6 px, a pending suggestion timer can refill a closed bar, step 49's Files line misses the AppHeader README; decided without asking: (1) design stop → design approved as returned; (2) clickable Ctrl+K hint → yes; (3) Enter in search starts Quick Run → no; (4) Ctrl+K where not offered → nothing; (5) Escapes line for the + pill → yes; (6) DESIGN.md DPI and locale → step 49; (7) shorter status message at 480 px → accepted; (8) code commit → yes |
-| 47 UI U4 Output summary when folded | in progress (2026-12-24 10:30) |
+| 47 UI U4 Output summary when folded | stopped: code written, pytest and qt_smoke not run (shell refused `QT_QPA_PLATFORM`); decided without asking: (1) runs counted → runs still in the panel / (2) "0 failed" → left out / (3) failed in error colour → no / (4) overflow at 480 px → measure, no eliding / (5) summary when open → no; see Tried |
 | 48 UI U5 Script dialog | — |
 | 49 UI U6 Docs and screenshots | — |
