@@ -1,4 +1,4 @@
-<!-- @dsCard group="Input" height=180 -->
+<!-- @dsCard group="Input" height=270 -->
 <style>
   :root { color-scheme: light dark; }
   html, body { margin:0; background:var(--bg); color:var(--name_fg);
@@ -62,7 +62,9 @@
   .placeholder { color:var(--muted_fg); }
 </style>
 <style>
-.form { display:grid; grid-template-columns:110px 1fr; gap:8px 12px; align-items:center; width:100%; }
+.form { display:flex; flex-direction:column; gap:4px; width:100%; }
+.form .field, .form .line { margin-bottom:4px; }
+.fold { display:flex; gap:8px; align-items:baseline; font-size:11px; font-weight:700; color:var(--muted_fg); }
 .dd { display:flex; justify-content:space-between; align-items:center; }
 .box { width:16px; height:16px; border:1px solid var(--control_edge); border-radius:3px;
        display:inline-flex; align-items:center; justify-content:center; }
@@ -72,8 +74,9 @@
 <div class="stage" style="width:520px">
  <div class="form">
   <span class="muted">Name</span><span class="field">Backup photos</span>
-  <span class="muted">Interpreter</span><span class="field dd">Python <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted_fg);flex:none" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
-  <span class="muted">Retries</span><span class="field dd" style="width:80px">3 <span style="display:inline-flex;flex-direction:column"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted_fg);flex:none" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted_fg);flex:none" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span></span>
-  <span></span><span class="line"><span class="box on"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--fg_on_dark);flex:none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span> Ask for parameters each run</span>
+  <span class="muted">Script file</span><span class="field">backup.py</span>
+  <span class="muted">Group</span><span class="field dd">Work <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted_fg);flex:none" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></span>
+  <span class="line"><span class="box on"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--fg_on_dark);flex:none" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg></span> Ask for a temporary parameter on each run (not saved)</span>
+  <span class="fold"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--muted_fg);flex:none" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg> ADVANCED <span style="font-weight:400;font-size:12px">Nothing set</span></span>
  </div>
 </div>

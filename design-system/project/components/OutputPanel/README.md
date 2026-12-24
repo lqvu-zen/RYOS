@@ -11,6 +11,10 @@ only**), the run tabs as small pills, then the terminal: `out_bg`, Consolas,
 `out_stdout`, `out_stderr` in red, `out_status` for step headers,
 `out_success` for exit lines.
 
+The panel starts folded: the bar reads **Output**, how many runs and how many
+failed (`Output · 3 runs · 1 failed`; `failed` is left out at zero, and a
+stopped run is not a failure), then **Show output**.
+
 ## Rules
 
 - The terminal keeps its own dark world on light themes too; don't tint it to

@@ -96,11 +96,11 @@ The **[illustrated user guide](docs/tutorial/README.md)** walks through every sc
 | Add a script | **+ Script**, or drop the file on the window | [Adding a script](docs/tutorial/02-adding-a-script.md) |
 | Run it | Click its green play button; **Show output** to read what it printed | [Running](docs/tutorial/03-running-and-output.md) |
 | Edit it | Point at the row and click the pencil, or right-click → **Edit…** | [The main window](docs/tutorial/01-main-window.md) |
-| Organise | **+ Group**; drag rows onto a group's pill; right-click a pill for rename, base folder, export | [Groups](docs/tutorial/04-groups.md) |
+| Organise | The arrow beside **+ Script** → **+ Group**; drag rows onto a group's pill; right-click a pill for rename, base folder, export | [Groups](docs/tutorial/04-groups.md) |
 | Pass arguments | Parameters and **+ Preset** in the script dialog; pick a preset on the row | [Parameters and presets](docs/tutorial/05-parameters-and-presets.md) |
-| Chain scripts | **+ Pipeline**, add steps, set what happens on failure | [Pipelines](docs/tutorial/06-pipelines.md) |
+| Chain scripts | The arrow beside **+ Script** → **+ Pipeline**, add steps, set what happens on failure | [Pipelines](docs/tutorial/06-pipelines.md) |
 | Run on a timer | Right-click → **Schedule…** | [Schedules and history](docs/tutorial/07-schedules-and-history.md) |
-| Run a file by name | **Quick Run** (groups with a base folder) | [Quick Run](docs/tutorial/08-quick-run.md) |
+| Run a file by name | **Ctrl+K** for Quick Run (groups with a base folder) | [Quick Run](docs/tutorial/08-quick-run.md) |
 | Back up / move | **File → Export all groups…** / **Import config…** | [Import and export](docs/tutorial/10-import-export.md) |
 | Change settings and look | **Options → Options…** and **Appearance…** | [Settings](docs/tutorial/11-settings.md) |
 | Run from a terminal | `ryos-cli run <script>` (from source: `uv run ryos run <script>`) | [The command line and AI agents](docs/tutorial/13-command-line-and-agents.md) |

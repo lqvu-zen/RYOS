@@ -8,9 +8,9 @@ Type them into **Parameters** in the script dialog. They're passed on every run.
 
 ## Presets: several sets to choose from
 
-If you run a script with a few different sets of parameters, save each as a **preset**: type it into **Parameters** and click **+ Preset**. The **Presets** list below holds them; **Use** puts one back into Parameters, **Edit** changes it, **Remove** deletes it.
+If you run a script with a few different sets of parameters, save each as a **preset**: type it into **Parameters** and click **+ Preset**. They appear as chips under **Parameters**. Click a chip to choose it: **Use** puts it back into Parameters, **Edit** changes it, **Remove** deletes it. Double-clicking a chip uses it.
 
-![The script dialog for Say hello with three presets: "--name RYOS", "--loud" and "--loud --name Team", and Use, Edit and Remove under the list](images/05-script-presets.png)
+![The script dialog for Say hello with three preset chips, "--name RYOS", "--loud" and "--loud --name Team", Use, Edit and Remove under them, and Advanced open](images/05-script-presets.png)
 
 A script with presets shows the one Run will use on its row, next to the file name. Click it to pick another:
 

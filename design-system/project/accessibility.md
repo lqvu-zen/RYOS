@@ -65,8 +65,8 @@ user's theme is theirs.
 WCAG 2 asks 4.5:1 of body text, and 3:1 of large text (24px, or bold from
 about 18.7px) and of the marks and boundaries that carry meaning. The only
 large text in RYOS is the detail pane's 21px bold name; it is held to 4.5:1
-anyway, like everything else. The 3:1 rows are marks: a row's 3px rail, the
-icons on Run and Retry, the focus outline, the outlined header buttons.
+anyway, like everything else. The 3:1 rows are marks: the detail pane's
+strip, the icons on Run and Retry, the focus outline.
 
 ## Where the shipped palettes miss
 

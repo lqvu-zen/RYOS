@@ -10,6 +10,10 @@ On the left, what just happened, briefly: `Ready`, `Done.`, `Failed.`,
 `ryos/activity.py` `summary()`: `1 running  ·  next: Morning report,
 Tomorrow 08:00`.
 
+Towards the right end, the open group's base folder with a folder icon,
+shortened to fit, or a hint to set one; clicking it changes it. All and
+Ungrouped show none.
+
 At the very end, the **bug** icon: a quiet 24px button that opens a new GitHub
 issue filled in with the versions, theme and layout (`ryos/bugreport.py`) --
 nothing is sent until the person submits it. Also Help → Report a bug….

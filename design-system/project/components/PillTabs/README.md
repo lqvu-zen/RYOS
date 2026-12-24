@@ -14,7 +14,8 @@ output), radius half the height.
 
 ## Variants
 
-- **Groups** -- with a dashed round `+` for a new group just before **All**.
+- **Groups** -- **All** first, then the groups, then a dashed round `+` for a
+  new group.
   Maximised, the pills give way to a group picker (a field with a chevron).
 - **Detail pane** -- Overview · Output · History.
 - **Output** -- a pill per run, closable with the close icon; a pipeline's

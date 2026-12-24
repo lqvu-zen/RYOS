@@ -81,7 +81,7 @@ Segoe UI 10 pt for the interface; card names 11 pt bold (10 pt semi-bold on comp
 
 ## Layout
 
-Rows are lists inside group tabs. A full row leads with a 28 px tile showing its kind (a file icon in the script tag's colour, a workflow icon in the pipeline colour) and ends its first line with the outcome in a fixed slot, so outcomes line up (RC-37). Normal and compact rows keep the same cells at the same x positions (RC-04). The maximised layout puts the list on the left, a detail pane and rail on the right, and the Activity bar below. Compact controls have a 24 px minimum height.
+Rows are lists inside group tabs. A full row leads with a 28 px tile showing its kind (a file icon in the script tag's colour, a workflow icon in the pipeline colour) and ends its first line with the outcome in a fixed slot, so outcomes line up (RC-37). Normal and compact rows keep the same cells at the same x positions (RC-04). The maximised layout puts a rail of places at the far left, then the list, the detail pane, and the Activity bar down the right. Compact controls have a 24 px minimum height.
 
 ## Elevation & Depth
 
@@ -93,7 +93,14 @@ None: cards are flat with a 1 px `border`; hover changes the background.
 
 ## Components
 
-Run button, row (normal, compact, favourite chip), group tab, output panel, Quick Run bar, Activity bar, dialogs, tray menu. The `docs/BEHAVIOUR.md` § Rows and cards lists what each row shows and where.
+Run button, row (normal, compact, favourite chip), header split button, group pills, output panel, Quick Run bar, Activity bar, dialogs, tray menu. The `docs/BEHAVIOUR.md` § Rows and cards lists what each row shows and where.
+
+- **Header split button:** the header's one primary action, filled as `button-primary`. **+ Script** adds a script; its arrow offers **+ Pipeline** and **+ Group**.
+- **Group pills:** **All** first, then the groups, then a dashed **+** for a new group. The chosen pill is filled.
+- **Quick Run:** reached from the search box, in a group with a base folder. The placeholder says so, and Ctrl+K (or the Ctrl+K button beside the box) opens the bar in the search box's place with the typed text.
+- **Base folder:** at the right of the status bar; clicking it changes it.
+- **Output bar, folded:** "Output", how many runs and how many failed, then **Show output**. "failed" is left out at zero.
+- **Script dialog:** one column with labels above the fields, presets as chips, and an **Advanced** fold. Closed, the fold summarises in one line what is set; it is open when something in it is set or in error.
 
 ## Do's and Don'ts
 
@@ -113,6 +120,8 @@ Run button, row (normal, compact, favourite chip), group tab, output panel, Quic
 | desktop | yes | pt for text, px for geometry | Windows 11; Qt widgets via PySide6 on Qt's Fusion style, with the stylesheet drawn over it; multi-monitor |
 | mobile | no | | |
 | game | no | | |
+
+High-DPI and mixed-DPI monitors are handled (TW-09). The interface is English only.
 
 ## States
 

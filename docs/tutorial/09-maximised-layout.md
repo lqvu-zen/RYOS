@@ -2,7 +2,7 @@
 
 Maximise the window (or make it full screen) and RYOS uses the room. Down the left edge is a rail of places; next to it, the list as one-line rows; and whatever you click appears in full on the right, in tabs. Restore the window and it goes back to the single list.
 
-![The maximised window: the rail on the far left; the group picker, search box and list with one-line rows, Say hello chosen; on the right, Say hello in large type with Run, Run with… and Schedule…, the Overview, Output and History tabs, its presets as chips and facts such as its path and last run](images/09-maximised-script.png)
+![The maximised window: the rail on the far left; the group picker, search box and list with one-line rows, Say hello chosen; on the right, Say hello in large type with Run, Run with… and Schedule…, the Overview, Output and History tabs, its presets as chips and facts such as its path and last run; and the Activity bar down the right edge](images/09-maximised-script.png)
 
 ## The rail and the group picker
 

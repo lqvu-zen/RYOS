@@ -10,7 +10,7 @@ heading over one panel whose rows share it. `ryos/qtui/sections.py`; rules in
   capitals, `muted_fg`, darkening to `name_fg` under the pointer. Folded, it
   carries a count: `SCRIPTS (4)`.
 - **Panel** -- `card_bg`, a 1px `border`, `radius-panel`. Rows inside are split
-  by a hairline; the last has none.
+  by a hairline; the last has none. A full row leads with its kind tile (Row).
 - **Empty** -- a muted sentence that says what goes there and how to add it.
 
 ## Rules

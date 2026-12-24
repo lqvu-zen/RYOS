@@ -1,6 +1,7 @@
 ---
 name: ryos-tutorial-generator
 description: Generate an end-user tutorial for the RYOS desktop app as a set of Markdown pages with REAL screenshots captured from the live app. Use this whenever the user wants tutorial docs, a user guide, a getting-started guide, a how-to, a manual, a walkthrough, or "docs with images/screenshots" for RYOS — and also when they just say things like "document the app for users", "make a guide with pictures", "refresh the screenshots in the tutorial", or "TUTORIAL.md is out of date". Trigger even if the user doesn't say the word "screenshot": any request to produce or update visual, illustrated, or step-by-step user-facing documentation of RYOS belongs here. This skill captures one screenshot per step off screen from the real window and assembles them into a clean, multi-page Markdown guide. Do NOT use it for developer/architecture docs, for adding features (use add-ryos-feature), or for pure UI critiques (use review-ryos-ui).
+disable-model-invocation: true
 ---
 
 # RYOS Tutorial Generator

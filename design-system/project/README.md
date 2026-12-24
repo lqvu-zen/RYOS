@@ -16,7 +16,8 @@ dialog buttons and boxes are `radius-control` / `radius-card` (6px). The things 
 their own -- group pills, output tab pills, favourite chips, preset chips,
 and Run -- are pills (`radius-pill`, half their height).
 
-**One filled thing per area.** + Script in the header, Run on the row you
+**One filled thing per area.** + Script in the header (a split button: its
+arrow offers a pipeline or a group), Run on the row you
 are on, Run or Retry in the detail pane, the default button in a dialog.
 Everything else is quiet: words or icons, boxed only under the pointer. A
 second filled button beside the first is a design bug -- and so is a column of
@@ -26,7 +27,10 @@ fills green only under the pointer or on the keyboard's row.
 **Quiet until needed.** A row shows its kind, its name, how its last run went
 and Run. Edit, run-with-parameters and the star appear under the pointer, in
 space kept for them so nothing moves -- and every one of them is also in the
-row's right-click menu, which is the keyboard's way in.
+row's right-click menu, which is the keyboard's way in. The output panel,
+folded, is a bar that counts the runs and how many failed. The script dialog
+folds what few scripts need into **Advanced**, summarised in one line while
+closed.
 
 **Colour carries meaning, never decoration.** `accent` means *script* and
 *interactive*, `pipe_accent` means *pipeline*, `bolt` means *the app itself*,
@@ -104,8 +108,6 @@ ink on `pipe_wash`), then two lines -- the name in `title` and the outcome word
 in a slot of fixed width at the line's end, so outcomes line up down the list;
 the path or the steps, and the preset Run will pass -- then the quiet buttons,
 the star, and Run. A compact row is one line: star, name, kind, outcome, Run.
-The kind tile replaced a 3px rail and the kind in `caption` capitals, which
-said the same thing twice.
 
 ## Iconography
 

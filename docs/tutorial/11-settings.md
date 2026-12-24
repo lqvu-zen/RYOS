@@ -45,7 +45,7 @@ Whether the Quick Run bar is offered, what it indexes and how many suggestions i
 
 **Logging**
 
-![The Logging tab: write a log file, log level, log script output too, and check for updates on start](images/11-options-logging.png)
+![The Logging tab: write a log file, log level, log script output too, check for updates on start, Download updates in the background and Offer release candidates](images/11-options-logging.png)
 
 RYOS's own log file (on or off, how detailed, whether it records script output) and whether to check for updates when RYOS starts. Mostly useful when something goes wrong.
 

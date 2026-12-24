@@ -17,7 +17,7 @@ A scheduled row is marked **SCHEDULED**. Schedules only run while RYOS is open �
 
 Right-click → **Run history…** lists every recorded run, newest first: when, how it ended, how long it took, the exit code, and — for a pipeline — which step.
 
-![The run history of Say hello: a summary line, then columns WHEN, STATUS, TOOK, EXIT and WHAT with one run marked ✓ OK; Clear history… and Close](images/07-history.png)
+![The run history of Say hello: a summary line, then columns WHEN, STATUS, TOOK, EXIT, BY and WHAT with two runs marked ✓ OK, one by a pipeline and one by you; Clear history… and Close](images/07-history.png)
 
 **Clear history…** deletes this script's or pipeline's history, after asking. Old history is trimmed by itself: **Options → Options… → Output → Keep run history for (days)**.
 

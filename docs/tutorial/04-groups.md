@@ -4,13 +4,13 @@ A group is a set of scripts and pipelines that belong together — *Work* and *H
 
 A script whose file, or working folder, is somewhere else gets an **OUTSIDE FOLDER** tag (a small warning sign on compact rows; point at it to see which part). That's usually a slip, so when you run it RYOS asks first — **Run anyway** or **Cancel** — and the run's output starts with a one-line note. Tick **Don't warn me about this again** in that box, or untick **Options → Output → Warn before running a script outside its group's base folder**, to stop the question; the tag and the note stay. A pipeline gets the tag, and the question, when one of its steps is outside. Scheduled runs never ask.
 
-![The group pills under the search box: Samples (chosen, filled dark), Tools, a dashed + for a new group, and All](images/04-group-pills.png)
+![The group pills under the search box: All, Samples (chosen, filled dark), Tools and a dashed + for a new group](images/04-group-pills.png)
 
 ## Making and switching groups
 
 - **Switch** by clicking a group's pill.
-- **Make one** with the dashed **+** after your groups, **+ Group** in the header, or **File → New Group…**. Give it a name and, if you like, a base folder, then click **Create group**.
-- **All** shows every group on one page, each under its own heading.
+- **Make one** with the dashed **+** after your groups, the arrow beside **+ Script** → **+ Group**, or **File → New Group…**. Give it a name and, if you like, a base folder, then click **Create group**.
+- **All**, the first pill, shows every group on one page, each under its own heading.
 
 ![The new group dialog: Name, Base folder (optional) with Browse…, and Create group and Cancel](images/04-new-group-dialog.png)
 
@@ -18,15 +18,16 @@ A script whose file, or working folder, is somewhere else gets an **OUTSIDE FOLD
 
 Right-click a group's pill:
 
-![The menu on the Tools pill with a script copied: Rename…, Paste "Say hello" (Ctrl+V), Clone group, Base folder…, Export group… and Delete group](images/04-group-menu.png)
+![The menu on the Tools pill with a script copied: Rename…, Paste "Say hello" (Ctrl+V), Clone group, Base folder…, Export group…, Make all in this group available to agents… and Delete group](images/04-group-menu.png)
 
 | Entry | What it does |
 | --- | --- |
 | **Rename…** | Give the group a new name. |
 | **Paste** | Copy what you copied into this group (see below). Greyed until you copy something. |
 | **Clone group** | Copy the group with all its scripts and pipelines. |
-| **Base folder…** | Set or change the group's folder (clicking the folder line under the pills does the same). |
+| **Base folder…** | Set or change the group's folder (clicking the folder in the status bar does the same). |
 | **Export group…** | Save just this group to a file. See [Import and export](10-import-export.md). |
+| **Make all in this group available to agents…** | Let an AI agent run everything now in the group, after showing what would change. Only in downloads with AI agents. See [The command line and AI agents](13-command-line-and-agents.md). |
 | **Delete group** | Remove the group and what's in it, after asking. |
 
 Drag a pill left or right to change the order of your groups.

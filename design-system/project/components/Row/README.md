@@ -5,8 +5,9 @@ One script or pipeline in a section. `ryos/qtui/cards.py`; what it shows is
 
 ## Anatomy
 
-A 3px `rail` down the left edge (`accent` for a script, `pipe_accent` for a
-pipeline). Line one: the KindTag, the name in `title` (scrolling when cut
+A 28px kind tile (`radius-panel`) on the left: a file icon in the script
+tag's ink on `accent_wash`, or a workflow icon in `pipe_accent`'s ink on
+`pipe_wash`. Line one: the name in `title` (scrolling when cut
 short), the OutcomeWord. Line two: the path relative to the group's folder --
 or a pipeline's steps (`Backup photos → Clean temp`) -- and the preset Run will
 pass, in mono `tab_selected_fg`. Then three 32px quiet cells -- edit,

@@ -10,14 +10,15 @@
          text-transform:uppercase; }
   .muted { color:var(--muted_fg); font-size:12px; }
   .mono { font-family:var(--font-mono); }
-  /* A row: one of a panel's, a 3px rail down its left edge. */
   .panel { background:var(--card_bg); border:1px solid var(--border); border-radius:6px;
            overflow:hidden; }
   .row { display:flex; align-items:center; gap:8px; padding:10px 12px;
-         border-left:3px solid var(--accent); border-bottom:1px solid var(--border); }
+         border-bottom:1px solid var(--border); }
   .row:last-child { border-bottom:none; }
   .row:hover { background:var(--card_hover); }
-  .row.pipe { border-left-color:var(--pipe_accent); }
+  .tile { width:28px; height:28px; border-radius:6px; background:var(--accent_wash);
+          display:flex; align-items:center; justify-content:center; flex:none; }
+  .row.pipe .tile { background:var(--pipe_wash); }
   .row.compact { padding:6px 12px; }
   .row.chosen { background:var(--accent_wash); }
   .row.focus { background:var(--accent_wash); outline:2px solid var(--focus_edge);

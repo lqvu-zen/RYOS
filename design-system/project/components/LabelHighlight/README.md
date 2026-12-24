@@ -12,5 +12,5 @@ every theme. The `highlight-*-ink` tokens are those results.
 
 ## Rules
 
-- It colours the name only; the row's rail, kind and outcome are unchanged.
+- It colours the name only; the row's kind and outcome are unchanged.
 - In the detail pane the name is shaded against the window instead.

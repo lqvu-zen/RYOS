@@ -76,10 +76,10 @@ USAGE: list[tuple[str, str]] = [
     ("status_bg", "The status bar along the window's bottom edge. Derived: bg shaded -5% light / +5% dark."),
     ("header_bg", "The header bar behind the bolt, the menus and the make buttons. Seed colour. Its words are header_fg."),
     ("border", "Every 1px hairline: a panel's border and the line between its rows, field borders, the splitters, menu borders. Seed colour."),
-    ("accent", "Brand hue: a script row's 3px rail, + Script and a dialog's default button, a focused field's border, a chosen preset's edge, a menu's highlighted entry. Seed colour."),
+    ("accent", "Brand hue: a script's strip in the detail pane, + Script and a dialog's default button, a focused field's border, a chosen preset's edge, a menu's highlighted entry. Seed colour."),
     ("accent2", "The accent under the pointer, and a focused primary's ring. Derived: accent shaded -15%."),
     ("accent_wash", "The chosen row (maximised), the row the keyboard is on, a quiet button's hover and focus, the rail's current place, the chosen preset. Derived: accent shaded +86% light / -55% dark."),
-    ("bolt", "The brand bolt in the header and on Quick Run; a favourite's star is shaded from it. Fixed across themes -- the identity, not a surface."),
+    ("bolt", "The brand bolt in the header; a favourite's star is shaded from it. Fixed across themes -- the identity, not a surface."),
     ("bolt_hover", "Not painted by the Qt interface; kept so theme files and the theme editor stay complete."),
     ("name_fg", "Primary text: names, field text, dialog words; also the chosen pill's fill. Reads on bg, card_bg, card_hover and accent_wash."),
     ("path_fg", "The theme's muted colour. Painted through muted_fg (paths, hints, captions) and, shaded, as the Stopped outcome word."),
@@ -117,7 +117,7 @@ USAGE: list[tuple[str, str]] = [
     ("warn_bg", "The select bar while select mode is on."),
     ("warn_border", "The select bar's hairline."),
     ("warn_fg", "The select bar's words, and the ● Retrying word (shaded: ink-warn_fg)."),
-    ("pipe_accent", "A pipeline's 3px rail, the PIPELINE kind word and the SCHEDULED badge (shaded: ink-pipe_accent), the bolt on a pipeline's output tab, a running pipeline's wash."),
+    ("pipe_accent", "A pipeline's strip in the detail pane, its row's tile icon (shaded), the PIPELINE kind word and the SCHEDULED badge (shaded: ink-pipe_accent), the bolt on a pipeline's output tab, a running pipeline's wash."),
     ("pipe_accent2", "Not painted by the Qt interface; kept so theme files and the theme editor stay complete."),
     ("out_bg", "The terminal's ground. Fixed across themes by default: a console's look whatever the chrome does."),
     ("out_header", "Not painted by the Qt interface; kept so theme files and the theme editor stay complete."),
@@ -188,7 +188,7 @@ DRAWN_USAGE: list[tuple[str, str]] = [
     ("step_fg", "A parallel step's chip over the output, in the terminal's own text colour."),
     ("step_fail_fg", "That chip once its step failed: error, readable on out_bg."),
     ("step_ok_fg", "That chip once its step passed: running green, readable on out_bg."),
-    ("header_edge", "The outline of + Pipeline and + Group on the header: the only thing that says they are buttons, so held to 3:1."),
+    ("header_edge", "The default outline of a header button, held to 3:1; none is drawn today, as both halves of the + Script split button outline themselves in accent."),
     ("pill_fg", "The chosen pill's words (group, output, detail and Options tabs): the window colour on a name_fg fill."),
     ("pill_idle_fg", "An unchosen pill's words, on the window and on its hover fill."),
     ("pill_edge", "An unchosen pill's 1px outline (group, detail, Options and output tabs): the only thing that says it is a button, so held to 3:1 on the window and the hover fill. The chosen pill's edge is its own fill."),
@@ -369,7 +369,7 @@ def build_tokens() -> dict:
         "radius": {
             "note": ("Structure is one value, 6px; things you choose or press on their own are pills. "
                      "No shadows; separation comes from a "
-                     "hairline, a fill or the rail."),
+                     "hairline or a fill."),
             "tokens": [
                 {"name": "radius-panel", "value": "6px", "usage": "A section's panel; its first and last rows round their outer corners with it (5px, inside the hairline), and so does a row's kind tile."},
                 {"name": "radius-card", "value": "6px", "usage": "Boxes: the Activity bar's boxes, a step card, the Last run box, the Options tab page; the quiet buttons' hover box."},
@@ -383,7 +383,7 @@ def build_tokens() -> dict:
             "note": "Line weights and fixed sizes, in px.",
             "tokens": [
                 {"name": "hairline", "value": "1px", "usage": "A panel's border and the line between its rows; field and tooltip borders; a neutral button's focus edge."},
-                {"name": "rail", "value": "3px", "usage": "The strip down a row's left edge: accent on a script, pipe_accent on a pipeline."},
+                {"name": "rail", "value": "3px", "usage": "The strip beside the chosen item's name in the detail pane: accent for a script, pipe_accent for a pipeline."},
                 {"name": "focus-ring", "value": "2px", "usage": "Keyboard focus on Run (in name_fg, on any fill). Quiet buttons show focus with the accent wash instead."},
                 {"name": "target-min", "value": "24px", "usage": "The smallest thing you can click (WCAG 2.5.8): chip Run, preset chip, Quick Run, tab close."},
                 {"name": "run", "value": "32px", "usage": "Run's diameter on a row; 26px on a compact row, 24px on a favourite chip."},
@@ -486,8 +486,8 @@ AUDIT_PAIRS: list[tuple[str, str, float, str]] = [
     ("out_stderr", "out_bg", 4.5, "stderr"),
     ("out_status", "out_bg", 4.5, "step headers and status lines"),
     ("out_success", "out_bg", 4.5, "exit lines"),
-    ("accent", "card_bg", 3.0, "a script row's 3px rail"),
-    ("pipe_accent", "card_bg", 3.0, "a pipeline row's 3px rail"),
+    ("accent", "bg", 3.0, "the detail pane's strip, script"),
+    ("pipe_accent", "bg", 3.0, "the detail pane's strip, pipeline"),
 ]
 
 

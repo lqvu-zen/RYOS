@@ -10,14 +10,15 @@
          text-transform:uppercase; }
   .muted { color:var(--muted_fg); font-size:12px; }
   .mono { font-family:var(--font-mono); }
-  /* A row: one of a panel's, a 3px rail down its left edge. */
   .panel { background:var(--card_bg); border:1px solid var(--border); border-radius:6px;
            overflow:hidden; }
   .row { display:flex; align-items:center; gap:8px; padding:10px 12px;
-         border-left:3px solid var(--accent); border-bottom:1px solid var(--border); }
+         border-bottom:1px solid var(--border); }
   .row:last-child { border-bottom:none; }
-  .row:hover { background:var(--card_hover); }
-  .row.pipe { border-left-color:var(--pipe_accent); }
+  .row:hover, .row.hover { background:var(--card_hover); }
+  .tile { width:28px; height:28px; border-radius:6px; background:var(--accent_wash);
+          display:flex; align-items:center; justify-content:center; flex:none; }
+  .row.pipe .tile { background:var(--pipe_wash); }
   .row.compact { padding:6px 12px; }
   .row.chosen { background:var(--accent_wash); }
   .row.focus { background:var(--accent_wash); outline:2px solid var(--focus_edge);
@@ -33,11 +34,13 @@
   .ok { color:var(--ink-ok); } .err { color:var(--ink-error); } .run-ink { color:var(--ink-running); }
   .stopped { color:var(--ink-path_fg); }
   .word { font-size:12px; font-weight:600; white-space:nowrap; flex:none; }
-  .runb { width:32px; height:32px; border-radius:50%; background:var(--btn_run_bg);
-          color:var(--btn_run_fg); display:flex; align-items:center; justify-content:center;
+  .runb { width:32px; height:32px; border-radius:50%; background:transparent;
+          border:1px solid var(--run_ring); color:var(--muted_fg); display:flex; align-items:center; justify-content:center;
           flex:none; }
-  .runb:hover { background:var(--btn_run_hover); }
-  .runb.retry { background:var(--error); color:var(--error_fg); }
+  .row:hover .runb, .row.hover .runb, .row.focus .runb { background:var(--btn_run_bg);
+          border-color:transparent; color:var(--btn_run_fg); }
+  .row .runb:hover { background:var(--btn_run_hover); }
+  .row .runb.retry { background:var(--error); border-color:transparent; color:var(--error_fg); }
   .compact .runb { width:26px; height:26px; }
   .cell { width:32px; height:28px; display:flex; align-items:center; justify-content:center;
           border-radius:6px; flex:none; }
@@ -69,8 +72,8 @@
 <div class="stage" style="width:560px">
  <div class="sh">▾&nbsp; PIPELINES</div>
  <div class="panel" style="width:100%">
-  <div class="row pipe"><div class="lines"><div class="l1"><span class="kind" style="color:var(--ink-pipe_accent)">PIPELINE</span><span class="name">Nightly</span><span class="word ok">● OK</span></div><div class="path">2 steps &nbsp;·&nbsp; Backup photos → Clean temp</div></div><span class="cell"></span><span class="cell"></span><span class="cell"></span><span class="runb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--btn_run_fg);flex:none" aria-hidden="true"><path d="M7 4.8v14.4l12-7.2z" fill="currentColor" stroke-width="1.6"/></svg></span></div>
-  <div class="row pipe"><div class="lines"><div class="l1"><span class="kind" style="color:var(--ink-pipe_accent)">PIPELINE</span><span class="name">Release</span></div><div class="path">2 steps &nbsp;·&nbsp; Weekly report → Deploy site</div></div><span class="cell"></span><span class="cell"></span><span class="cell"></span><span class="runb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--btn_run_fg);flex:none" aria-hidden="true"><path d="M7 4.8v14.4l12-7.2z" fill="currentColor" stroke-width="1.6"/></svg></span></div>
+  <div class="row pipe"><span class="tile" title="PIPELINE" style="color:var(--ink-pipe_accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/></svg></span><div class="lines"><div class="l1"><span class="name">Nightly</span><span class="word ok">● OK</span></div><div class="path">2 steps &nbsp;·&nbsp; Backup photos → Clean temp</div></div><span class="cell"></span><span class="cell"></span><span class="cell"></span><span class="runb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none" aria-hidden="true"><path d="M7 4.8v14.4l12-7.2z" fill="currentColor" stroke-width="1.6"/></svg></span></div>
+  <div class="row pipe"><span class="tile" title="PIPELINE" style="color:var(--ink-pipe_accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/></svg></span><div class="lines"><div class="l1"><span class="name">Release</span></div><div class="path">2 steps &nbsp;·&nbsp; Weekly report → Deploy site</div></div><span class="cell"></span><span class="cell"></span><span class="cell"></span><span class="runb"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex:none" aria-hidden="true"><path d="M7 4.8v14.4l12-7.2z" fill="currentColor" stroke-width="1.6"/></svg></span></div>
  </div>
  <div class="sh">▸&nbsp; SCRIPTS &nbsp;(4)</div>
  <div class="sh">▾&nbsp; FAVORITES</div>

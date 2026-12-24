@@ -4,7 +4,7 @@ A **pipeline** runs several scripts one after another: *build, then test, then p
 
 ## Make one
 
-Click **+ Pipeline** in the header (or **File → New Pipeline…**), name it, and the editor opens. To change it later, point at its row and click the pencil, or right-click → **Edit…**.
+Click the arrow beside **+ Script** in the header → **+ Pipeline** (or **File → New Pipeline…**), name it, and the editor opens. To change it later, point at its row and click the pencil, or right-click → **Edit…**.
 
 ![The pipeline editor for "Resilient": Name and Available to agents; four steps reading "Flaky · keeps going · 3 retries", "Always fails · keeps going", "Cleanup · only if something has failed" and "Say hello"; Up, Down, Remove and With Prev; the step settings; Add step; and Save and Cancel](images/06-pipeline-editor.png)
 
