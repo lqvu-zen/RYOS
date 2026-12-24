@@ -21,6 +21,7 @@ from .failurepatterns import (
 )
 from .interpreter import POWERSHELL_RUN, format_env_text, parse_env_text
 from .quickrun import _is_inside
+from .sections import COLLAPSED_MARK
 
 from . import verdict
 from .verdict import CONFIRM, OK, REFUSE
@@ -76,7 +77,7 @@ def validate(*, name: str, path: str, interpreter: str, base_dir: str = "",
         # An interpreter with no path is legitimate -- "python -c" style
         # entries, and launchers that are nothing but a command.
         return verdict.refuse(
-            "Missing Info", "Path is required when no interpreter is set.",
+            "Missing Info", "Script file is required when no interpreter is set.",
             verdict.WARNING)
     line_no = bad_failure_line(fail_on_text)
     if line_no is not None:
@@ -154,6 +155,44 @@ FAIL_ON_HINT = ("One regular expression per line. A run whose output has a match
                 "line fails, even with exit code 0. Blank: judged by its exit code. "
                 "A launcher is not judged by them.")
 FAIL_ON_COMMON_LABEL = f"Also use the common patterns ({', '.join(COMMON_PATTERNS)})"
+
+
+SCRIPT_FILE_FIELD = "Script file:"
+BASE_FOLDER_PREFIX = "Base folder: "
+ADVANCED_LABEL = "ADVANCED"
+ADVANCED_NOTHING = "Nothing set"
+
+
+def _counted(number: int, what: str) -> str:
+    return f"{number} {what}{'' if number == 1 else 's'}"
+
+
+def _advanced_parts(form: "ScriptForm", agents_offered: bool) -> list[str]:
+    variables = len(parse_env_text(form.env_text))
+    patterns = len(patterns_from_text(form.fail_on_text))
+    named = (
+        (form.interpreter.strip(), "interpreter"),
+        (form.work_dir.strip(), "working folder"),
+        (variables, _counted(variables, "environment variable")),
+        (form.detached, "launcher"),
+        (form.agent_exposed and agents_offered, "available to agents"),
+        (patterns, _counted(patterns, "failure pattern")),
+        (form.fail_on_common, "common failure patterns"),
+    )
+    return [name for is_set, name in named if is_set]
+
+
+def advanced_summary(form: "ScriptForm", *, agents_offered: bool = True) -> str:
+    text = " · ".join(_advanced_parts(form, agents_offered))
+    return text[0].upper() + text[1:] if text else ADVANCED_NOTHING
+
+
+def opens_advanced(form: "ScriptForm", *, agents_offered: bool = True) -> bool:
+    return bool(_advanced_parts(form, agents_offered))
+
+
+def advanced_header(is_open: bool) -> str:
+    return f"{'▾' if is_open else COLLAPSED_MARK}  {ADVANCED_LABEL}"
 
 
 def delete_prompt(used_in=()) -> tuple[str, str]:

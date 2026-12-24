@@ -20,15 +20,70 @@ from __future__ import annotations
 import os
 from typing import Callable
 
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QListWidget,
-                               QMessageBox, QPlainTextEdit, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
+                               QDialogButtonBox, QFileDialog, QFormLayout,
+                               QFrame, QHBoxLayout, QInputDialog, QLabel,
+                               QLineEdit, QListView, QListWidget,
+                               QListWidgetItem, QMessageBox, QPlainTextEdit,
+                               QPushButton, QScrollArea, QStyle,
+                               QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from .. import buildinfo, scriptform
-from .widgets import button_row, set_tooltip
+from .. import buildinfo, screens, scriptform
+from . import placement
+from .widgets import ElidedLabel, button_row, set_tooltip
+
+BODY_WIDTH = 430
+CHIPS_MAX_HEIGHT = 90
+SPACE_SM = 4
+SPACE_MD = 8
+
+
+class _ChipDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index) -> QSize:
+        size = super().sizeHint(option, index)
+        view = self.parent()
+        widest = view.viewport().width() - 2 * view.spacing()
+        return QSize(min(size.width(), widest), size.height())
+
+
+class _PresetChips(QListWidget):
+    def __init__(self, on_resized: Callable[[], None]):
+        super().__init__()
+        self._on_resized = on_resized
+        self._fitting = False
+        self.setObjectName("presetChips")
+        self.setAccessibleName("Presets")
+        self.setFlow(QListView.Flow.LeftToRight)
+        self.setWrapping(True)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setSpacing(SPACE_SM)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setItemDelegate(_ChipDelegate(self))
+        self.setMaximumHeight(CHIPS_MAX_HEIGHT)
+
+    def fit_height(self) -> bool:
+        if self._fitting or not self.count():
+            return False
+        self._fitting = True
+        before = self.maximumHeight()
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.doItemsLayout()
+        last = self.visualItemRect(self.item(self.count() - 1))
+        wanted = (last.bottom() + 1 + self.verticalScrollBar().value()
+                  + self.spacing() + 2 * self.frameWidth())
+        if wanted > CHIPS_MAX_HEIGHT:
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setFixedHeight(min(wanted, CHIPS_MAX_HEIGHT))
+        self._fitting = False
+        return self.maximumHeight() != before
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if self.fit_height():
+            self._on_resized()
 
 
 class ScriptDialog(QDialog):
@@ -58,55 +113,54 @@ class ScriptDialog(QDialog):
         self.ask_dir: Callable[[str], str | None] = self._ask_dir
 
         col = QVBoxLayout(self)
-        form = QFormLayout()
-        col.addLayout(form)
+        body = QWidget()
+        self._body_col = QVBoxLayout(body)
+        self._body_col.setContentsMargins(0, 0, 0, 0)
+        self._body_col.setSpacing(SPACE_MD)
+        form = self._labels_above()
+        self._body_col.addLayout(form)
 
         self.e_name = QLineEdit()
-        form.addRow(QLabel("Name:"), self.e_name)
+        self._add_field(form, "Name:", self.e_name)
 
         # Absolute path, for a group with no base folder...
         self.e_path = QLineEdit()
-        self.abs_row = self._with_button(self.e_path, "Browse…", self.browse)
-        form.addRow(QLabel("Path:"), self.abs_row)
-        self._abs_label = form.labelForField(self.abs_row)
+        self.abs_row, abs_browse = self._with_button(self.e_path, "Browse…", self.browse)
+        self._abs_label = self._add_field(form, scriptform.SCRIPT_FILE_FIELD,
+                                          self.abs_row, self.e_path)
         # ...or the base folder and a path under it.
-        self.base_label = QLabel("")
-        self.base_label.setObjectName("cardPath")
-        form.addRow(QLabel("Base folder:"), self.base_label)
-        self._base_caption = form.labelForField(self.base_label)
         self.e_relpath = QLineEdit()
-        self.rel_row = self._with_button(self.e_relpath, "Browse…", self.browse)
-        form.addRow(QLabel("Path:"), self.rel_row)
-        self._rel_label = form.labelForField(self.rel_row)
+        self.rel_row, rel_browse = self._with_button(self.e_relpath, "Browse…", self.browse)
+        self._rel_label = self._add_field(form, scriptform.SCRIPT_FILE_FIELD,
+                                          self.rel_row, self.e_relpath)
+        self.base_label = ElidedLabel("")
+        self.base_label.setObjectName("cardPath")
+        form.addRow(self.base_label)
 
         self.e_params = QLineEdit()
         self.e_params.editingFinished.connect(self._name_from_params)
         self.e_params.returnPressed.connect(self.add_preset)
-        form.addRow(QLabel("Parameters:"),
-                    self._with_button(self.e_params, "+ Preset", self.add_preset))
+        params_row, add_button = self._with_button(self.e_params, "+ Preset", self.add_preset)
+        self._add_field(form, "Parameters:", params_row, self.e_params)
 
-        self.presets = QListWidget()
-        self.presets.setMaximumHeight(90)
+        self.presets = _PresetChips(self._fit)
         self.presets.itemDoubleClicked.connect(lambda _item: self.use_preset())
         preset_buttons = QHBoxLayout()
+        chip_buttons = []
         for label, slot in (("Use", self.use_preset), ("Edit", self.edit_preset),
                             ("Remove", self.remove_preset)):
             b = QPushButton(label)
             b.clicked.connect(slot)
             preset_buttons.addWidget(b)
+            chip_buttons.append(b)
         preset_buttons.addStretch(1)
-        preset_box = QVBoxLayout()
-        preset_box.addWidget(self.presets)
-        preset_box.addLayout(preset_buttons)
-        form.addRow(QLabel("Presets:"), preset_box)
-
-        self.e_interp = QComboBox()
-        self.e_interp.setEditable(True)
-        self.e_interp.addItems(list(scriptform.INTERPRETER_CHOICES))
-        form.addRow(QLabel("Interpreter:"), self.e_interp)
-        hint = QLabel(scriptform.INTERPRETER_HINT)
-        hint.setObjectName("cardPath")
-        form.addRow(QLabel(""), hint)
+        self._preset_box = QWidget()
+        preset_col = QVBoxLayout(self._preset_box)
+        preset_col.setContentsMargins(0, 0, 0, 0)
+        preset_col.setSpacing(SPACE_SM)
+        preset_col.addWidget(self.presets)
+        preset_col.addLayout(preset_buttons)
+        form.addRow(self._preset_box)
 
         self.e_group = QComboBox()
         self.e_group.setEditable(True)
@@ -114,43 +168,79 @@ class ScriptDialog(QDialog):
         # not switch the path row before the stored path has been loaded.
         self.e_group.addItems(db.list_groups())
         self.e_group.currentTextChanged.connect(lambda _t: self.refresh_path_inputs())
-        form.addRow(QLabel("Group:"), self.e_group)
+        self._add_field(form, "Group:", self.e_group)
 
         self.temp_param = QCheckBox(scriptform.TEMP_PARAM_LABEL)
-        self.launcher = QCheckBox(scriptform.LAUNCHER_LABEL)
-        self.agent = QCheckBox(scriptform.AGENT_LABEL)
-        set_tooltip(self.agent, scriptform.AGENT_HELP)
-        # Hidden in the download without AI agents; it still loads and saves
-        # the stored value, so moving between downloads never loses it.
-        self.agent.setVisible(buildinfo.agents_offered())
-        form.addRow(QLabel(""), self.temp_param)
-        form.addRow(QLabel(""), self.launcher)
-        form.addRow(QLabel(""), self.agent)
+        form.addRow(self.temp_param)
+
+        self.advanced_button = QPushButton()
+        self.advanced_button.setObjectName("sectionHeader")
+        self.advanced_button.setFlat(True)
+        self.advanced_button.clicked.connect(
+            lambda: self.set_advanced(self.advanced.isHidden()))
+        self.advanced_note = ElidedLabel("", mode=Qt.TextElideMode.ElideRight)
+        self.advanced_note.setObjectName("cardPath")
+        self.advanced_note.setContentsMargins(0, 0, 0, SPACE_SM)
+        header = QHBoxLayout()
+        header.setSpacing(SPACE_MD)
+        header.addWidget(self.advanced_button)
+        header.addWidget(self.advanced_note, 1, Qt.AlignmentFlag.AlignBottom)
+        header.addStretch(0)
+        self._body_col.addLayout(header)
+
+        self.advanced = QWidget()
+        more = self._labels_above(self.advanced)
+        more.setContentsMargins(0, 0, 0, 0)
+        self._forms = (form, more)
+        self._body_col.addWidget(self.advanced)
+        self._body_col.addStretch(1)
+
+        self.e_interp = QComboBox()
+        self.e_interp.setEditable(True)
+        self.e_interp.addItems(list(scriptform.INTERPRETER_CHOICES))
+        self._add_field(more, "Interpreter:", self.e_interp)
+        self._add_hint(more, scriptform.INTERPRETER_HINT)
 
         self.e_workdir = QLineEdit()
-        form.addRow(QLabel("Working folder:"),
-                    self._with_button(self.e_workdir, "Browse…", self.browse_workdir))
+        workdir_row, workdir_browse = self._with_button(self.e_workdir, "Browse…",
+                                                        self.browse_workdir)
+        self._add_field(more, "Working folder:", workdir_row, self.e_workdir)
 
         self.t_env = QPlainTextEdit()
         self.t_env.setObjectName("envEdit")
         self.t_env.setMaximumHeight(90)
-        form.addRow(QLabel("Environment:"), self.t_env)
-        env_hint = QLabel(scriptform.ENV_HINT)
-        env_hint.setObjectName("cardPath")
-        form.addRow(QLabel(""), env_hint)
+        self.t_env.setTabChangesFocus(True)
+        self._add_field(more, "Environment:", self.t_env)
+        self._add_hint(more, scriptform.ENV_HINT)
+
+        self.launcher = QCheckBox(scriptform.LAUNCHER_LABEL)
+        self.agent = QCheckBox(scriptform.AGENT_LABEL)
+        set_tooltip(self.agent, scriptform.AGENT_HELP)
+        more.addRow(self.launcher)
+        more.addRow(self.agent)
+        self.agent.setVisible(buildinfo.agents_offered())
 
         self.t_fail_on = QPlainTextEdit()
         self.t_fail_on.setObjectName("envEdit")
         self.t_fail_on.setMaximumHeight(self.t_env.maximumHeight())
         self.t_fail_on.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.t_fail_on.setTabChangesFocus(True)
-        form.addRow(QLabel(scriptform.FAIL_ON_FIELD), self.t_fail_on)
-        fail_hint = QLabel(scriptform.FAIL_ON_HINT)
-        fail_hint.setObjectName("cardPath")
-        fail_hint.setWordWrap(True)
-        form.addRow(QLabel(""), fail_hint)
+        self._add_field(more, scriptform.FAIL_ON_FIELD, self.t_fail_on)
+        self._add_hint(more, scriptform.FAIL_ON_HINT)
         self.fail_on_common = QCheckBox(scriptform.FAIL_ON_COMMON_LABEL)
-        form.addRow(QLabel(""), self.fail_on_common)
+        more.addRow(self.fail_on_common)
+
+        for combo in (self.e_group, self.e_interp):
+            combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            combo.installEventFilter(self)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setWidget(body)
+        col.addWidget(self.scroll_area, 1)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save
                                    | QDialogButtonBox.StandardButton.Cancel)
@@ -160,13 +250,59 @@ class ScriptDialog(QDialog):
         if script_id:
             self.delete_button = QPushButton("Delete")
             self.delete_button.clicked.connect(self.delete)
-        col.addWidget(button_row(buttons, self.delete_button))
+        self._footer = button_row(buttons, self.delete_button)
+        col.addWidget(self._footer)
+
+        stops = [self.e_name, self.e_path, abs_browse, self.e_relpath, rel_browse,
+                 self.e_params, add_button, self.presets, *chip_buttons,
+                 self.e_group, self.temp_param, self.advanced_button,
+                 self.e_interp, self.e_workdir, workdir_browse, self.t_env,
+                 self.launcher, self.agent, self.t_fail_on, self.fail_on_common,
+                 self.delete_button,
+                 buttons.button(QDialogButtonBox.StandardButton.Save),
+                 buttons.button(QDialogButtonBox.StandardButton.Cancel)]
+        stops = [w for w in stops if w is not None]
+        for first, second in zip(stops, stops[1:]):
+            QWidget.setTabOrder(first, second)
+
+        self._fitted_on_show = False
+        self.ensurePolished()
+        body_min = max(form.minimumSize().width(), self.advanced.minimumSizeHint().width())
+        self.scroll_area.setMinimumWidth(
+            body_min + self.scroll_area.verticalScrollBar().sizeHint().width())
+        margins = col.contentsMargins()
+        self._start_width = (max(BODY_WIDTH, self.scroll_area.minimumWidth())
+                             + margins.left() + margins.right())
 
         self._load(scriptform.load_form(db, script_id, default_group))
 
     # -- building ------------------------------------------------------------
     @staticmethod
-    def _with_button(edit: QLineEdit, text: str, slot) -> QWidget:
+    def _labels_above(parent: QWidget | None = None) -> QFormLayout:
+        form = QFormLayout(parent) if parent is not None else QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setVerticalSpacing(SPACE_SM)
+        return form
+
+    @staticmethod
+    def _add_field(form: QFormLayout, text: str, field: QWidget,
+                   buddy: QWidget | None = None) -> QLabel:
+        label = QLabel(text)
+        label.setContentsMargins(0, SPACE_SM, 0, 0)
+        label.setBuddy(buddy or field)
+        form.addRow(label, field)
+        return label
+
+    @staticmethod
+    def _add_hint(form: QFormLayout, text: str) -> None:
+        hint = QLabel(text)
+        hint.setObjectName("cardPath")
+        hint.setWordWrap(True)
+        form.addRow(hint)
+
+    @staticmethod
+    def _with_button(edit: QLineEdit, text: str, slot) -> tuple[QWidget, QPushButton]:
         row = QWidget()
         lay = QHBoxLayout(row)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -174,7 +310,67 @@ class ScriptDialog(QDialog):
         button = QPushButton(text)
         button.clicked.connect(slot)
         lay.addWidget(button)
-        return row
+        return row, button
+
+    def set_advanced(self, is_open: bool) -> None:
+        focused = self.focusWidget()
+        if not is_open and focused is not None and self.advanced.isAncestorOf(focused):
+            self.advanced_button.setFocus()
+        self.advanced.setVisible(is_open)
+        summary = "" if is_open else scriptform.advanced_summary(
+            self.form(), agents_offered=buildinfo.agents_offered())
+        self.advanced_button.setText(scriptform.advanced_header(is_open))
+        self.advanced_button.setAccessibleName(
+            "Advanced, open" if is_open else "Advanced, closed")
+        self.advanced_button.setAccessibleDescription(summary)
+        self.advanced_note.setText(summary)
+        self.advanced_note.setVisible(not is_open)
+        self._fit(shrink=not is_open)
+
+    def _relayout(self) -> None:
+        for layout in (*self._forms, self._body_col):
+            layout.invalidate()
+        self._body_col.activate()
+
+    def _fit(self, shrink: bool = False) -> None:
+        self._relayout()
+        shown = self.isVisible()
+        margins = self.layout().contentsMargins()
+        width = self.width() if shown else self._start_width
+        inner = width - margins.left() - margins.right()
+        content = (self._body_col.totalHeightForWidth(inner)
+                   if self._body_col.hasHeightForWidth()
+                   else self._body_col.totalSizeHint().height())
+        height = (margins.top() + content + self.layout().spacing()
+                  + self._footer.sizeHint().height() + margins.bottom())
+        anchor = self if shown or self.parentWidget() is None else self.parentWidget().window()
+        centre = anchor.frameGeometry().center()
+        area = placement.work_area_at(centre.x(), centre.y())
+        frame = self.frameGeometry().height() - self.height() if shown else 0
+        if frame <= 0:
+            frame = self.style().pixelMetric(QStyle.PixelMetric.PM_TitleBarHeight, None, self)
+        if area is not None:
+            height = min(height, area[3] - frame)
+        if shown and not shrink:
+            height = max(height, self.height())
+        self.resize(width, height)
+        if shown and area is not None:
+            x, y = screens.clamp_to_work_area(
+                self.x(), self.y(), self.frameGeometry().width(), height + frame, area)
+            if (x, y) != (self.x(), self.y()):
+                self.move(x, y)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._fitted_on_show:
+            self._fitted_on_show = True
+            self._fit(shrink=True)
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, QComboBox):
+            event.ignore()
+            return True
+        return super().eventFilter(obj, event)
 
     def _load(self, form: scriptform.ScriptForm) -> None:
         self.e_name.setText(form.name)
@@ -193,6 +389,8 @@ class ScriptDialog(QDialog):
         # Setting the group last converts the path into its relative form.
         self.e_group.setCurrentText(form.group)
         self.refresh_path_inputs()
+        self.set_advanced(scriptform.opens_advanced(
+            form, agents_offered=buildinfo.agents_offered()))
 
     # -- the path row --------------------------------------------------------------
     def current_path(self) -> str:
@@ -213,13 +411,14 @@ class ScriptDialog(QDialog):
             self.e_path.setText(path)
             self.e_relpath.clear()
         self._base, self._relative = base, relative
-        self.base_label.setText(base)
+        self.base_label.setText(scriptform.BASE_FOLDER_PREFIX + base)
+        self.base_label.setToolTip(base)
         for w in (self.abs_row, self._abs_label):
             w.setVisible(not relative)
-        for w in (self.base_label, self._base_caption):
-            w.setVisible(bool(base))
+        self.base_label.setVisible(bool(base))
         for w in (self.rel_row, self._rel_label):
             w.setVisible(relative)
+        self._fit()
 
     def browse(self) -> None:
         path = self.ask_file(self._base)
@@ -254,7 +453,13 @@ class ScriptDialog(QDialog):
     # -- presets (kept in the dialog until Save) ------------------------------------
     def _fill_presets(self) -> None:
         self.presets.clear()
-        self.presets.addItems([label for label, _p in self._presets])
+        for label, _p in self._presets:
+            item = QListWidgetItem(label)
+            item.setToolTip(label)
+            self.presets.addItem(item)
+        self._preset_box.setVisible(bool(self._presets))
+        self.presets.fit_height()
+        self._fit()
 
     def preset_params(self) -> list:
         return [p for _label, p in self._presets]
@@ -319,6 +524,8 @@ class ScriptDialog(QDialog):
             self.warn(verdict.title, verdict.message)
             if verdict.title == scriptform.FAIL_ON_TITLE:
                 self._go_to_bad_pattern()
+            else:
+                self._go_to_missing_field()
             return False
         if verdict.needs_confirmation and not self.ask_yes_no(verdict.title,
                                                               verdict.message):
@@ -329,14 +536,26 @@ class ScriptDialog(QDialog):
         self.accept()
         return True
 
+    def _go_to_missing_field(self) -> None:
+        if not self.e_name.text().strip():
+            field = self.e_name
+        else:
+            field = self.e_relpath if self._relative else self.e_path
+        field.setFocus()
+        self._relayout()
+        self.scroll_area.ensureWidgetVisible(field)
+
     def _go_to_bad_pattern(self) -> None:
         line = scriptform.bad_failure_line(self.t_fail_on.toPlainText())
         if line is None:
             return
+        self.set_advanced(True)
         self.t_fail_on.setFocus()
         self.t_fail_on.setTextCursor(
             QTextCursor(self.t_fail_on.document().findBlockByNumber(line - 1)))
         self.t_fail_on.ensureCursorVisible()
+        self._relayout()
+        self.scroll_area.ensureWidgetVisible(self.t_fail_on, 0, self.t_fail_on.height())
 
     def delete(self) -> bool:
         if not self.script_id or not self.ask_yes_no(

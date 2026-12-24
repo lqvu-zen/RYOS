@@ -243,6 +243,9 @@ def step_groups_and_scripts(s: Session, project: Path) -> None:
         dlg.e_params.setText("--loud")
         dlg.add_preset()
         dlg.e_params.setText("world")
+        if dlg.advanced.isVisibleTo(dlg):
+            problem("a new script's dialog opened with Advanced open")
+        dlg.advanced_button.click()
         dlg.t_env.setPlainText("RYOS_SESSION=yes")
         dlg.warn = lambda t, q: problem(f"script dialog refused: {t}: {q}")
         if not dlg.save():
@@ -258,6 +261,15 @@ def step_groups_and_scripts(s: Session, project: Path) -> None:
         problem(f"the saved script is {rec[:5]}")
     if [p for _l, p in [(x[1], x[2]) for x in s.db.list_param_presets(hello)]] != ["--loud"]:
         problem(f"presets saved: {s.db.list_param_presets(hello)}")
+
+    def check_reopened(dlg):
+        if (not dlg.t_env.isVisibleTo(dlg)
+                or dlg.t_env.toPlainText() != "RYOS_SESSION=yes"):
+            problem(f"reopened, the environment was not shown: {dlg.t_env.toPlainText()!r}")
+        dlg.reject()
+    s.expect_dialog("ScriptDialog", check_reopened)
+    s.card("Project", "Say hello").edit_button.click()
+    s.pump(0.3)
 
     # The rest, as a user would add them too; the dialog is covered above.
     for name, file, params in (("Fail", "fail.py", ""), ("Slow", "slow.py", ""),

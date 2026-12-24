@@ -761,6 +761,8 @@ def check_script_dialog(app):
         dlg.show()
         app.processEvents()
         visible = dlg.agent.isVisible()
+        if not dlg.t_env.isVisible():
+            PROBLEMS.append("an existing script with an interpreter opened with Advanced closed")
         dlg.save()
         dlg.close()
     if visible or not db.is_agent_exposed("script", sid):
@@ -850,10 +852,183 @@ def check_script_dialog(app):
     if db.failure_rules(judged) != kept_rules:
         PROBLEMS.append("Cancel wrote the failure patterns")
 
+    check_script_dialog_advanced(app, db, str(outside), _sys.executable)
+
     print("  [ok] script dialog: first group, relative path under a base, "
           "browse refusal, presets, launcher/work dir/env stored, gear reloads, "
           "Cancel writes nothing, verdicts, delete, failure patterns")
     win.deleteLater()
+
+
+def check_script_dialog_advanced(app, db, path, interpreter):
+    from unittest import mock
+
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication, QDialogButtonBox
+
+    from ryos.qtui import placement
+    from ryos.qtui.scriptdialog import ScriptDialog
+
+    def settle():
+        for _ in range(3):
+            app.processEvents()
+
+    def shown(**kwargs):
+        dlg = ScriptDialog(db=db, **kwargs)
+        dlg.warn = lambda title, text: None
+        dlg.ask_yes_no = lambda title, text: True
+        dlg.show()
+        settle()
+        return dlg
+
+    dlg = shown(default_group="First")
+    four = (dlg.e_name, dlg.e_path, dlg.e_params, dlg.e_group, dlg.temp_param)
+    if not dlg.advanced.isHidden() or not all(w.isVisible() for w in four) \
+            or dlg.t_env.isVisible() or dlg._preset_box.isVisible():
+        PROBLEMS.append("a new script did not open with four fields and Advanced closed")
+    if dlg.advanced_note.full_text() != "Nothing set":
+        PROBLEMS.append(f"a blank fold reads {dlg.advanced_note.full_text()!r}")
+    closed_width, closed_height = dlg.width(), dlg.height()
+    dlg.advanced_button.click()
+    settle()
+    area = placement.work_area_at(dlg.x(), dlg.y())
+    save = dlg._footer.findChild(QDialogButtonBox).button(
+        QDialogButtonBox.StandardButton.Save)
+    if dlg.width() != closed_width:
+        PROBLEMS.append(f"opening Advanced changed the width {closed_width} -> {dlg.width()}")
+    if dlg.frameGeometry().height() > area[3] or not save.isVisible() \
+            or not dlg.rect().contains(save.mapTo(dlg, save.rect().bottomRight())):
+        PROBLEMS.append(f"Advanced open: height {dlg.height()} of {area[3]}, or Save off it")
+    dlg.t_env.setPlainText("A=1")
+    dlg.advanced_button.click()
+    settle()
+    if (dlg.advanced_note.full_text() != "1 environment variable"
+            or dlg.advanced_button.accessibleName() != "Advanced, closed"
+            or dlg.height() != closed_height):
+        PROBLEMS.append(f"closing the fold: {dlg.advanced_note.full_text()!r}, "
+                        f"height {dlg.height()} was {closed_height}")
+    dlg.t_env.setPlainText("")
+    dlg.e_name.setText("four")
+    dlg.e_path.setText(path)
+    if not dlg.save():
+        PROBLEMS.append("the four visible fields were not enough to save")
+    bare = dlg.script_id
+
+    dlg = shown(script_id=bare)
+    if not dlg.advanced.isHidden():
+        PROBLEMS.append("a script with no advanced field set opened with Advanced open")
+    dlg.advanced_button.click()
+    dlg.e_workdir.setText(str(Path(path).parent))
+    dlg.reject()
+    if db.get(bare)[8]:
+        PROBLEMS.append("Cancel wrote a changed advanced field")
+    db.set_failure_rules(bare, [], True)
+    dlg = shown(script_id=bare)
+    if dlg.advanced.isHidden() or dlg.delete_button is None:
+        PROBLEMS.append("a script with one advanced field set opened with Advanced closed")
+    dlg.close()
+    db.set_failure_rules(bare, [], False)
+
+    with mock.patch.object(placement, "work_area_at", lambda x, y: (0, 0, 800, 500)):
+        dlg = shown(script_id=bare)
+        dlg.t_fail_on.setPlainText("foo(\nfine")
+        if not dlg.advanced.isHidden() or dlg.save():
+            PROBLEMS.append("a bad pattern in a closed Advanced was not refused")
+        viewport = dlg.scroll_area.viewport()
+        top = dlg.t_fail_on.mapTo(viewport, QPoint(0, 0))
+        if (dlg.advanced.isHidden() or dlg.focusWidget() is not dlg.t_fail_on
+                or not viewport.rect().contains(top)
+                or not viewport.rect().contains(top + QPoint(0, dlg.t_fail_on.height() - 1))):
+            PROBLEMS.append(f"the refused pattern box is not open, focused and in view: {top}")
+        dlg.close()
+
+        dlg = shown(script_id=bare)
+        dlg.advanced_button.click()
+        settle()
+        bar, viewport = dlg.scroll_area.verticalScrollBar(), dlg.scroll_area.viewport()
+        for field, text in ((dlg.e_name, ""), (dlg.e_path, "four")):
+            dlg.e_name.setText(text)
+            dlg.e_path.setText("" if text else path)
+            bar.setValue(bar.maximum())
+            settle()
+            if field.mapTo(viewport, QPoint(0, 0)).y() >= 0:
+                PROBLEMS.append("the missing-field case did not scroll the field away")
+            dlg.save()
+            top = field.mapTo(viewport, QPoint(0, 0))
+            if (dlg.focusWidget() is not field or not viewport.rect().contains(top)
+                    or not viewport.rect().contains(top + QPoint(0, field.height() - 1))):
+                PROBLEMS.append(f"a missing required field is not focused and in view: {top}")
+        dlg.close()
+
+    long = "--long " + "x" * 193
+    dlg = shown(default_group="First")
+    for params in ("--a", long, "--c"):
+        dlg.e_params.setText(params)
+        dlg.add_preset()
+    settle()
+    widest = max(dlg.presets.visualItemRect(dlg.presets.item(i)).right()
+                 for i in range(dlg.presets.count()))
+    if dlg.width() != closed_width or widest >= dlg.presets.viewport().width():
+        PROBLEMS.append(f"a long preset widened the dialog: {dlg.width()}, item to {widest}")
+    if dlg.presets.item(1).text() != long or dlg.presets.item(1).toolTip() != long:
+        PROBLEMS.append("the long preset chip lost its full text")
+    dlg.presets.setCurrentRow(1)
+    dlg.use_preset()
+    if dlg.e_params.text() != long:
+        PROBLEMS.append("Use did not copy the long preset whole")
+    dlg.ask_text = lambda title, prompt, initial: "--b"
+    dlg.edit_preset()
+    if dlg.preset_params() != ["--a", "--b", "--c"] or dlg.presets.currentRow() != 1:
+        PROBLEMS.append(f"Edit on the selected chip gave {dlg.preset_params()}")
+    dlg.remove_preset()
+    if dlg.preset_params() != ["--a", "--c"]:
+        PROBLEMS.append("Remove with no chip selected removed one")
+    dlg.presets.setCurrentRow(0)
+    dlg.remove_preset()
+    if dlg.preset_params() != ["--c"]:
+        PROBLEMS.append(f"Remove on the selected chip left {dlg.preset_params()}")
+    for number in range(60):
+        dlg.e_params.setText(f"--n{number}")
+        dlg.add_preset()
+    settle()
+    if dlg.presets.height() != 90 or not dlg.presets.verticalScrollBar().isVisible():
+        PROBLEMS.append(f"61 presets gave a {dlg.presets.height()} px chip box")
+
+    for combo, value in ((dlg.e_group, "First"), (dlg.e_interp, "python")):
+        combo.setCurrentText(value)
+        for target in (combo, combo.lineEdit()):
+            for delta in (-120, 120):
+                at = QPointF(5, 5)
+                QApplication.sendEvent(target, QWheelEvent(
+                    at, target.mapToGlobal(at), QPoint(0, 0), QPoint(0, delta),
+                    Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                    Qt.ScrollPhase.NoScrollPhase, False))
+        if combo.currentText() != value:
+            PROBLEMS.append(f"the wheel changed {value!r} to {combo.currentText()!r}")
+    dlg.close()
+
+    dlg = shown(default_group="First")
+    dlg.save()
+    if dlg.focusWidget() is not dlg.e_name:
+        PROBLEMS.append("a missing name did not get the focus")
+    dlg.e_name.setText("n")
+    dlg.save()
+    if dlg.focusWidget() is not dlg.e_path:
+        PROBLEMS.append("a missing script file did not get the focus")
+    order = [dlg.e_name]
+    dlg.e_name.setFocus()
+    for _ in range(6):
+        dlg.focusNextChild()
+        order.append(dlg.focusWidget())
+    if order[1] is not dlg.e_path or order[3] is not dlg.e_params \
+            or order[5] is not dlg.e_group or order[6] is not dlg.temp_param:
+        PROBLEMS.append(f"the tab order is {[type(w).__name__ for w in order]}")
+    dlg.focusNextChild()
+    if dlg.focusWidget() is not dlg.advanced_button:
+        PROBLEMS.append("Tab after Ask each run did not reach Advanced")
+    dlg.close()
+    db.delete(bare)
 
 
 def check_pipeline_editor(app):

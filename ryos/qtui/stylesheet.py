@@ -541,6 +541,28 @@ QListView {{
     border: 1px solid {c['border']};
     border-radius: 6px;
 }}
+QListWidget#presetChips {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 9pt;
+    outline: 0;
+}}
+QListWidget#presetChips:focus {{ border: 1px solid {c['accent']}; }}
+QListWidget#presetChips::item {{
+    color: {c['name_fg']};
+    border: 1px solid {d['control_edge']};
+    border-radius: 11px;
+    padding: 3px 12px;
+    min-height: 16px;
+}}
+QListWidget#presetChips::item:hover {{ background: {c['card_hover']}; }}
+QListWidget#presetChips::item:selected {{
+    background: {c['accent_wash']};
+    color: {c['name_fg']};
+    border: 1px solid {c['accent']};
+}}
 /* A check box reads as a box whether ticked or not, on every theme. */
 QCheckBox::indicator, QRadioButton::indicator {{
     width: 14px; height: 14px;
@@ -784,6 +806,10 @@ QFrame#card QPushButton:focus, QPushButton#detailLink:focus,
 QPushButton#detailStar:focus, QPushButton#quiet:focus,
 QFrame#outputHeader QPushButton:focus {{
     background: {c['accent_wash']}; border: none;
+}}
+QDialog QPushButton#sectionHeader {{ border: 1px solid transparent; border-radius: 6px; }}
+QDialog QPushButton#sectionHeader:focus {{
+    background: {c['accent_wash']}; border: 1px solid {c['accent']};
 }}
 QFrame#appHeader QPushButton:focus {{
     background: {header_hover}; border: 1px solid {d['header_fg']};

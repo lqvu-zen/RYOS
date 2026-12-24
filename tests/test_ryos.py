@@ -7329,7 +7329,7 @@ class TestScriptFormValidation(unittest.TestCase):
     def test_a_path_is_required_without_an_interpreter(self):
         check = scriptform.validate(name="x", path="", interpreter="")
         self.assertEqual(check.kind, scriptform.REFUSE)
-        self.assertIn("Path", check.message)
+        self.assertIn("Script file", check.message)
 
     def test_an_interpreter_alone_is_enough(self):
         # "python -c" style entries and bare-command launchers have no path.
@@ -8499,6 +8499,60 @@ class TestRunParams(unittest.TestCase):
         scriptform.remember_run_params(db, sid, "--a")          # already a preset
         self.assertEqual([p[2] for p in db.list_param_presets(sid)], ["--a", "--new"])
         scriptform.remember_run_params(db, 999, "--x")          # gone: no error
+
+
+class TestScriptFormAdvanced(unittest.TestCase):
+
+    def test_a_blank_form_has_nothing_set_and_stays_closed(self):
+        form = scriptform.ScriptForm()
+        self.assertEqual(scriptform.advanced_summary(form), "Nothing set")
+        self.assertFalse(scriptform.opens_advanced(form))
+
+    def test_everything_set_is_named_in_the_dialogs_order(self):
+        form = scriptform.ScriptForm(
+            interpreter="python", work_dir="/w",
+            env_text="TOKEN=secret\n# a comment\nnot a variable\nB=2",
+            detached=True, agent_exposed=True, fail_on_text="boom\n\n",
+            fail_on_common=True)
+        self.assertEqual(
+            scriptform.advanced_summary(form),
+            "Interpreter · working folder · 2 environment variables · launcher · "
+            "available to agents · 1 failure pattern · common failure patterns")
+        self.assertTrue(scriptform.opens_advanced(form))
+
+    def test_counts_are_singular_or_plural_and_the_first_is_capitalised(self):
+        form = scriptform.ScriptForm(env_text="A=1", fail_on_text="a\nb")
+        self.assertEqual(scriptform.advanced_summary(form),
+                         "1 environment variable · 2 failure patterns")
+        self.assertEqual(scriptform.advanced_summary(
+            scriptform.ScriptForm(detached=True)), "Launcher")
+
+    def test_each_advanced_field_alone_opens_it(self):
+        for field, value in (("interpreter", "python"), ("work_dir", "/w"),
+                             ("env_text", "A=1"), ("detached", True),
+                             ("agent_exposed", True), ("fail_on_text", "boom"),
+                             ("fail_on_common", True)):
+            with self.subTest(field=field):
+                self.assertTrue(scriptform.opens_advanced(
+                    scriptform.ScriptForm(**{field: value})))
+
+    def test_the_visible_fields_do_not_open_it(self):
+        for field, value in (("name", "n"), ("path", "/p.py"), ("params", "--x"),
+                             ("presets", [("--x", "--x")]), ("group", "G"),
+                             ("temp_param", True)):
+            with self.subTest(field=field):
+                self.assertFalse(scriptform.opens_advanced(
+                    scriptform.ScriptForm(**{field: value})))
+
+    def test_agent_access_counts_only_where_agents_are_offered(self):
+        form = scriptform.ScriptForm(agent_exposed=True)
+        self.assertEqual(scriptform.advanced_summary(form, agents_offered=False),
+                         "Nothing set")
+        self.assertFalse(scriptform.opens_advanced(form, agents_offered=False))
+
+    def test_the_header_marks_the_fold(self):
+        self.assertEqual(scriptform.advanced_header(False), "▸  ADVANCED")
+        self.assertEqual(scriptform.advanced_header(True), "▾  ADVANCED")
 
 
 class TestScriptFormLoadSave(unittest.TestCase):
