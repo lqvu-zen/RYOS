@@ -899,6 +899,6 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 44 Fix SM-13 Select All with a search | — |
 | 45 UI U1 Fusion and the radius | done (`12755d7`): Fusion through `qt_app`, structure corners 6 px; needs a human: hover, focus, dialogs and a real window |
 | 46 UI U3 Header, pills, base folder, Quick Run | done (`4759c1e`, on `develop`, not pushed, no CI run): + Script split button, All-first pills, base folder in the status bar, Quick Run from the search box; pytest 1713 + 1 skipped, ruff, mypy, qt_smoke, session_smoke, launch_smoke green; reviewed READY TO COMMIT after one fix round; models as on the board; needs a human: Ctrl+K and hover on a real window; follow-ups: opening Quick Run shifts the list 6 px, a pending suggestion timer can refill a closed bar, step 49's Files line misses the AppHeader README; decided without asking: (1) design stop → design approved as returned; (2) clickable Ctrl+K hint → yes; (3) Enter in search starts Quick Run → no; (4) Ctrl+K where not offered → nothing; (5) Escapes line for the + pill → yes; (6) DESIGN.md DPI and locale → step 49; (7) shorter status message at 480 px → accepted; (8) code commit → yes |
-| 47 UI U4 Output summary when folded | — |
+| 47 UI U4 Output summary when folded | in progress (2026-12-24 10:30) |
 | 48 UI U5 Script dialog | — |
 | 49 UI U6 Docs and screenshots | — |
