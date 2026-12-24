@@ -5051,6 +5051,118 @@ def _close_all_keeps_running(app, win, where) -> None:
         win._bridge = None
 
 
+def _folded_summary_cycle(app, win, where) -> None:
+    from types import SimpleNamespace
+
+    from ryos import outputpanel
+
+    win.set_output_expanded(False)
+    if win.output_title.text() != "Output":
+        PROBLEMS.append(f"{where}: folded with no runs the bar read "
+                        f"{win.output_title.text()!r}")
+    win.running.add = lambda job: None
+    jobs = [SimpleNamespace(tab_key=f"job:{900 + i}", name=f"run {i}",
+                            outcome=outcome)
+            for i, outcome in enumerate(("ok", "error", "stopped"))]
+    for job in jobs:
+        win._on_job_started(job)
+    for job in jobs:
+        win._on_run_finished(job)
+    want = "Output · 3 runs · 1 failed"
+    if win.output_title.text() != want:
+        PROBLEMS.append(f"{where}: folded summary read "
+                        f"{win.output_title.text()!r}, not {want!r}")
+    win.set_output_expanded(True)
+    if win.output_title.text() != "Output":
+        PROBLEMS.append(f"{where}: open, the title read {win.output_title.text()!r}")
+    win.set_output_expanded(False)
+    if win.output_title.text() != want:
+        PROBLEMS.append(f"{where}: folding again lost the summary: "
+                        f"{win.output_title.text()!r}")
+    going = SimpleNamespace(tab_key="job:950", name="still going", outcome=None)
+    win._on_job_started(going)
+    win._bridge = SimpleNamespace(registry=SimpleNamespace(all=lambda: [going]))
+    try:
+        win.close_all_output()
+        if win.output_title.text() != "Output · 1 run":
+            PROBLEMS.append(f"{where}: after Close all with a run still going "
+                            f"the bar read {win.output_title.text()!r}")
+        win._bridge = SimpleNamespace(registry=SimpleNamespace(all=lambda: []))
+        win.close_all_output()
+    finally:
+        win._bridge = None
+    if win.output_title.text() != "Output":
+        PROBLEMS.append(f"{where}: after Close all the bar read "
+                        f"{win.output_title.text()!r}")
+    if win._run_outcomes:
+        PROBLEMS.append(f"{where}: Close all left outcomes {win._run_outcomes}")
+    win.resize(type(win).MIN_WIDTH, win.height())
+    app.processEvents()
+    win.output_title.setText(outputpanel.folded_summary(9999, 9999))
+    app.processEvents()
+    label = win.output_title
+    header = label.parentWidget()
+    if header.height() < header.sizeHint().height():
+        PROBLEMS.append(f"{where}: the folded bar is cut off: "
+                        f"{header.height()} < {header.sizeHint().height()}")
+    if label.geometry().intersects(win.output_toggle.geometry()):
+        PROBLEMS.append(f"{where}: the worst-case summary overlaps Show output")
+    if win.minimumSizeHint().width() > type(win).MIN_WIDTH:
+        PROBLEMS.append(f"{where}: the worst-case summary widens the window: "
+                        f"{win.minimumSizeHint().width()}")
+    if label.width() < label.sizeHint().width():
+        PROBLEMS.append(f"{where}: the worst-case summary is clipped: "
+                        f"{label.width()} < {label.sizeHint().width()}")
+    win._sync_output_summary()
+    win.resize(2000, win.height())
+    app.processEvents()
+    if label.geometry().center().y() != win.output_toggle.geometry().center().y():
+        PROBLEMS.append(f"{where}: with room, the summary and Show output "
+                        "are not on one line")
+
+
+def _folded_summary_from_real_runs(app) -> None:
+    import tempfile
+
+    from ryos.db import ScriptDB
+    from ryos.qtui.jobs import JobBridge
+    from ryos.qtui.shell import MainWindow
+    from ryos.themes import REFERENCE
+
+    tmp = Path(tempfile.mkdtemp())
+    passing, failing = tmp / "fine.py", tmp / "boom.py"
+    passing.write_text("print('fine')\n", encoding="utf-8")
+    failing.write_text("import sys; sys.exit(3)\n", encoding="utf-8")
+    db = ScriptDB(tmp / "folded.db")
+    db.create_group("G")
+    runs = [(db.add(path.stem, str(path), "", sys.executable, "G"), path)
+            for path in (passing, failing)]
+    win = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False})
+    bridge = JobBridge(db, {"max_parallel_jobs": 4})
+    win.attach_jobs(bridge)
+    finished: list = []
+    bridge.finished.connect(finished.append)
+    bridge.start()
+    win.show()
+    app.processEvents()
+    try:
+        for script_id, path in runs:
+            if not bridge.run_script(script_id, path.stem, str(path), "",
+                                     sys.executable):
+                PROBLEMS.append(f"folded summary: {path.stem} did not start")
+        if not _pump_until(app, lambda: len(finished) == len(runs), 25.0):
+            PROBLEMS.append("folded summary: the real runs never finished")
+        if win.output_expanded:
+            PROBLEMS.append("folded summary: a run opened the folded panel")
+        want = "Output · 2 runs · 1 failed"
+        if win.output_title.text() != want:
+            PROBLEMS.append("folded summary: after real runs the bar read "
+                            f"{win.output_title.text()!r}, not {want!r}")
+    finally:
+        bridge.stop()
+        _close_window(app, win)
+
+
 def check_output_panel(app):
     """The output header and tabs: colour, errors only, find, clear, close
     all, the tab menu, collapse -- the Tk panel's behaviour."""
@@ -5242,7 +5354,40 @@ def check_output_panel(app):
             PROBLEMS.append(f"output tab {i} lost its close button")
     if not bar.rect().intersects(bar.tabRect(1)):
         PROBLEMS.append("the newest run's tab is out of the tab bar's view")
-    print("  [ok] output panel: starts collapsed, fits 540, colours by tag, errors "
+    folded = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False})
+    folded.show()
+    app.processEvents()
+    if folded.output_title.text() != "Output":
+        PROBLEMS.append("the folded bar did not start as plain Output")
+    _folded_summary_cycle(app, folded, "normal rows")
+    _close_window(app, folded)
+    folded = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False,
+                                                     "compact_mode": True})
+    folded.show()
+    app.processEvents()
+    _folded_summary_cycle(app, folded, "compact rows")
+    _close_window(app, folded)
+    folded = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False})
+    folded.resize(1400, 800)
+    folded.show()
+    folded.set_workspace(True)
+    app.processEvents()
+    if not folded.output_title.isHidden():
+        PROBLEMS.append("maximised: the output title is not hidden")
+    folded.running.add = lambda job: None
+    for i, outcome in enumerate(("error", "ok")):
+        job = SimpleNamespace(tab_key=f"job:{800 + i}", name=f"run {i}",
+                              outcome=outcome)
+        folded._on_job_started(job)
+        folded._on_run_finished(job)
+    folded.set_workspace(False)
+    app.processEvents()
+    if folded.output_title.text() != "Output · 2 runs · 1 failed":
+        PROBLEMS.append("after leaving the maximised layout the bar read "
+                        f"{folded.output_title.text()!r}")
+    _close_window(app, folded)
+    _folded_summary_from_real_runs(app)
+    print("  [ok] output panel: starts collapsed, fits 540, folded summary counts, colours by tag, errors "
           "only hides and restores, cap holds while filtered, find counts and "
           "steps, per-tab state, Esc, Copy/Save/Close, Clear, Close All keeps "
           "running runs' output in their tab and in All (N, C, D), auto-open, newest tab right after All")

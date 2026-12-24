@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Callable
 
 import shiboken6
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QTabBar,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QTabBar,
                                QMainWindow, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QVBoxLayout, QWidget)
@@ -372,6 +372,51 @@ class _NoStartup:
 
     def set(self, on: bool) -> None:
         pass
+
+
+class OutputHeader(QFrame):
+    def __init__(self, title, toggle, actions, on_restack):
+        super().__init__()
+        self.setObjectName("outputHeader")
+        self._title, self._toggle, self._actions = title, toggle, actions
+        self._on_restack = on_restack
+        self._stacked = False
+        self._grid = QGridLayout(self)
+        self._grid.setContentsMargins(8, 2, 8, 2)
+        self._grid.setColumnStretch(2, 1)
+        self._place()
+
+    def _place(self) -> None:
+        controls = [self._toggle, *self._actions]
+        for widget in (self._title, *controls):
+            self._grid.removeWidget(widget)
+        if self._stacked:
+            self._grid.addWidget(self._title, 0, 0, 1, 3 + len(self._actions))
+            self._grid.addWidget(self._toggle, 1, 0)
+        else:
+            self._grid.addWidget(self._title, 0, 0)
+            self._grid.addWidget(self._toggle, 0, 1)
+        for column, action in enumerate(self._actions, 3):
+            self._grid.addWidget(action, int(self._stacked), column)
+
+    def _overflows(self) -> bool:
+        if self._title.isHidden():
+            return False
+        widgets = (self._title, self._toggle, *self._actions)
+        margins = self._grid.contentsMargins()
+        needed = (sum(w.sizeHint().width() for w in widgets)
+                  + self._grid.horizontalSpacing() * (len(widgets) - 1)
+                  + margins.left() + margins.right())
+        return needed > self.width()
+
+    def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest):
+            stacked = self._overflows()
+            if stacked != self._stacked:
+                self._stacked = stacked
+                self._place()
+                self._on_restack()
+        return super().event(event)
 
 
 class MainWindow(QMainWindow):
@@ -752,20 +797,13 @@ class MainWindow(QMainWindow):
         col = QVBoxLayout(panel)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
-        header = QFrame()
-        header.setObjectName("outputHeader")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(8, 2, 8, 2)
-        self.output_title = QLabel("Output")
-        row.addWidget(self.output_title)
+        self.output_title = QLabel(outputpanel.OUTPUT_TITLE)
         self.output_toggle = IconButton("chevron-up", outputpanel.SHOW_OUTPUT,
                                         role="link", hover_role="link",
                                         size=14, palette=self._palette)
         self.output_toggle.setFlat(True)
         self.output_toggle.clicked.connect(lambda: self.set_output_expanded(
             not self.output_expanded))
-        row.addWidget(self.output_toggle)
-        row.addStretch(1)
         clear = IconButton("trash", outputpanel.CLEAR, role="link",
                            hover_role="link", size=14, palette=self._palette)
         clear.setFlat(True)
@@ -774,9 +812,8 @@ class MainWindow(QMainWindow):
                                hover_role="link", size=14, palette=self._palette)
         close_all.setFlat(True)
         close_all.clicked.connect(self.close_all_output)
-        row.addWidget(clear)
-        row.addWidget(close_all)
-        col.addWidget(header)
+        col.addWidget(OutputHeader(self.output_title, self.output_toggle,
+                                   (clear, close_all), self._cap_output_panel))
 
         # Find and the filter get a row of their own, shown with the tabs: one
         # row of everything is wider than the window's default 540 px, and a
@@ -817,6 +854,7 @@ class MainWindow(QMainWindow):
         col.addWidget(self.output_tabs, 1)
         self.output_panel = panel
         self.output_expanded = True
+        self._run_outcomes: dict[str, str] = {}
         self._output_search_timer = QTimer(self)
         self._output_search_timer.setSingleShot(True)
         self._output_search_timer.setInterval(300)
@@ -834,12 +872,11 @@ class MainWindow(QMainWindow):
         self.output_toggle.setText(outputpanel.HIDE_OUTPUT if on
                                    else outputpanel.SHOW_OUTPUT)
         self.output_toggle.set_shape("chevron-down" if on else "chevron-up")
+        self._sync_output_summary()
         # Collapsed, the panel is its header and no taller: capped here, so
         # the splitter cannot hand it empty space -- which it did when this
         # ran during construction, before the splitter existed.
-        self.output_panel.setMaximumHeight(
-            16777215 if on else self.output_panel.layout().itemAt(0).widget()
-            .sizeHint().height())
+        self._cap_output_panel()
         # Only while the panel is under the list: maximised, it is in the
         # detail pane, and the list has the whole height.
         splitter = getattr(self, "splitter", None)
@@ -848,6 +885,28 @@ class MainWindow(QMainWindow):
             header = self.output_panel.sizeHint().height() if not on else 0
             splitter.setSizes([total - header, header] if not on
                               else [int(total * 0.6), int(total * 0.4)])
+
+    def _cap_output_panel(self) -> None:
+        header = self.output_panel.layout().itemAt(0).widget()
+        self.output_panel.setMaximumHeight(
+            16777215 if self.output_expanded else header.sizeHint().height())
+
+    def _sync_output_summary(self) -> None:
+        if not self.output_expanded:
+            running = ([j.tab_key for j in self._bridge.registry.all()]
+                       if self._bridge is not None else [])
+            runs, failed = outputpanel.run_counts(
+                list(self._output_tabs), running, self._run_outcomes)
+            self.output_title.setText(outputpanel.folded_summary(runs, failed))
+        else:
+            self.output_title.setText(outputpanel.OUTPUT_TITLE)
+
+    def _on_run_finished(self, job) -> None:
+        key = getattr(job, "tab_key", None)
+        outcome = getattr(job, "outcome", None)
+        if key in self._output_tabs and outcome:
+            self._run_outcomes[key] = outcome
+        self._sync_output_summary()
 
     def active_output_pane(self):
         return self._output_tabs.get(self.active_output_key() or "")
@@ -3272,6 +3331,9 @@ class MainWindow(QMainWindow):
                     return          # the mirror tab is not closeable
                 del self._output_tabs[key]
         self.output_tabs.removeTab(index)
+        for key in [k for k in self._run_outcomes if k not in self._output_tabs]:
+            del self._run_outcomes[key]
+        self._sync_output_summary()
 
     def _output_keys(self) -> list[str]:
         """The open output tabs' keys, in bar order."""
@@ -3325,6 +3387,7 @@ class MainWindow(QMainWindow):
         bridge.status.connect(self.statusBar().showMessage)
         bridge.started.connect(self._on_job_started)
         bridge.finished.connect(self.running.remove)
+        bridge.finished.connect(self._on_run_finished)
         # Started, advanced to a step, retrying, finished: each one changes
         # what some card should say (issue #13).
         for sig in (bridge.started, bridge.renamed, bridge.finished):
@@ -3341,6 +3404,8 @@ class MainWindow(QMainWindow):
                 enabled=bool(self._settings.get("auto_clear_output", False))):
             self._clear_pane(key)
         self.add_output_tab(job.tab_key, job.name)
+        self._run_outcomes.pop(job.tab_key, None)
+        self._sync_output_summary()
         kind = getattr(job, "kind", None)
         item = getattr(job, "pipeline_id" if kind == cardmenu.PIPELINE else "script_id", None)
         if kind is not None:

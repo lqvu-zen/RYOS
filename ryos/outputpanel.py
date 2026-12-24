@@ -82,6 +82,7 @@ def section_is_visible(*, query_active: bool, has_cards: bool,
 
 # --- the output header and tabs: wording and small rules, shared -----------------
 
+OUTPUT_TITLE = "Output"
 #: Words only: each button draws its icon (qtui/icons.py).
 SHOW_OUTPUT = "Show output"
 HIDE_OUTPUT = "Hide output"
@@ -143,6 +144,22 @@ def closable(keys, running) -> list:
     """The tabs Close All closes: every one but All and those still running."""
     running = set(running)
     return [k for k in keys if k != ALL and k not in running]
+
+
+def run_counts(keys, running, outcomes) -> tuple[int, int]:
+    running = set(running)
+    runs = {k for k in keys if k != ALL} | running
+    failed = sum(1 for k in runs if outcomes.get(k) == "error")
+    return len(runs), failed
+
+
+def folded_summary(runs: int, failed: int) -> str:
+    if runs <= 0:
+        return OUTPUT_TITLE
+    parts = [OUTPUT_TITLE, f"{runs} run{'' if runs == 1 else 's'}"]
+    if failed > 0:
+        parts.append(f"{failed} failed")
+    return " · ".join(parts)
 
 
 def kept_on_close_all(sources, running) -> list[bool]:

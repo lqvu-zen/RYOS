@@ -8373,6 +8373,34 @@ class TestOutputTabOrder(unittest.TestCase):
 class TestOutputPanelRules(unittest.TestCase):
     """The output header's rules, shared by the Tk and Qt panels."""
 
+    def test_folded_summary_with_no_runs(self):
+        self.assertEqual(outputpanel.folded_summary(0, 0), "Output")
+
+    def test_folded_summary_with_one_run(self):
+        self.assertEqual(outputpanel.folded_summary(1, 0), "Output · 1 run")
+
+    def test_folded_summary_with_several_and_one_failed(self):
+        self.assertEqual(outputpanel.folded_summary(3, 1),
+                         "Output · 3 runs · 1 failed")
+
+    def test_folded_summary_when_all_failed(self):
+        self.assertEqual(outputpanel.folded_summary(2, 2),
+                         "Output · 2 runs · 2 failed")
+
+    def test_run_counts_skip_all_and_count_errors_only(self):
+        keys = [outputpanel.ALL, "job:1", "job:2", "job:3"]
+        outcomes = {"job:1": "ok", "job:2": "error", "job:3": "stopped"}
+        self.assertEqual(outputpanel.run_counts(keys, [], outcomes), (3, 1))
+
+    def test_run_counts_keep_a_running_run_whose_tab_was_closed(self):
+        self.assertEqual(
+            outputpanel.run_counts([outputpanel.ALL], ["job:4"], {}), (1, 0))
+
+    def test_run_counts_after_close_all(self):
+        self.assertEqual(
+            outputpanel.run_counts([outputpanel.ALL, "job:2"], ["job:2"],
+                                   {"job:1": "error"}), (1, 0))
+
     def test_errors_only_keeps_stderr(self):
         self.assertTrue(outputpanel.shown_when_filtered("stderr", True))
         for tag in (None, "stdout", "info", "ok"):
