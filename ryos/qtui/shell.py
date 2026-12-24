@@ -1595,7 +1595,7 @@ class MainWindow(QMainWindow):
         self._sync_group_context()
         if kept_select:
             self.set_select_mode(True)
-            for card in self.selectable_cards():
+            for card in self._tab_cards():
                 if self._card_item(card) in kept_ticks:
                     card.checkbox.setChecked(True)
         # The cards were all replaced: point the detail pane at the new one,
@@ -2779,7 +2779,11 @@ class MainWindow(QMainWindow):
 
     def selectable_cards(self) -> list:
         """The script and pipeline cards select mode acts on: those on the
-        current tab."""
+        current tab that the search shows."""
+        query = search.normalize_query(self.search_box.text(), False)
+        return [c for c in self._tab_cards() if search.matches(c._name, query)]
+
+    def _tab_cards(self) -> list:
         if self.showing_all():
             pages = list(self.all_pages.values())
         else:
@@ -2794,7 +2798,8 @@ class MainWindow(QMainWindow):
         return (cardmenu.SCRIPT, card.script_id)
 
     def _ticked_items(self) -> set:
-        return {self._card_item(c) for c in self.selected_cards()}
+        return {self._card_item(c) for c in self._tab_cards()
+                if c.checkbox.isChecked()}
 
     def selected_cards(self) -> list:
         return [c for c in self.selectable_cards() if c.checkbox.isChecked()]
@@ -3288,6 +3293,7 @@ class MainWindow(QMainWindow):
             self.all_no_match.setText(sections.no_match_text(shown) if shown else "")
             self.all_no_match.setVisible(bool(shown) and not any_found
                                          and bool(self.all_pages))
+        self._update_select_bar()
 
     # -- output ------------------------------------------------------------
     def add_output_tab(self, key: str, label: str) -> OutputPane:

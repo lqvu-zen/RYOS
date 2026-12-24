@@ -3222,14 +3222,8 @@ def check_select_on_compact_and_maximised(app):
                 ticked = win.selected_cards()
                 hidden_ticked = [c._name for c in ticked if c.isHidden()]
                 if hidden_ticked:
-                    bug = ("SM-13: with a search active, Select All ticks rows the "
-                           "search hides; Run selected and Delete selected act on "
-                           "them (MainWindow.selectable_cards ignores the search)")
-                    if bug not in KNOWN_BUGS:
-                        KNOWN_BUGS.append(bug)
-                    for c in ticked:
-                        if c.isHidden():
-                            c.checkbox.setChecked(False)
+                    PROBLEMS.append(f"{surface}: with a search for s1, Select All "
+                                    f"ticked hidden rows {hidden_ticked}")
                 bridge.started.clear()
                 press(win.run_selected_button, "Run selected with a search")
                 if bridge.started != [("script", ids["s1"])]:
@@ -3312,6 +3306,154 @@ def check_select_on_compact_and_maximised(app):
           "tick, Select All, Run selected starts all, Delete selected asks once "
           "and leaves the mode, a search active, agents on / off on a group "
           "and on All")
+
+
+def check_select_with_a_search(app):
+    """Select mode while a search hides rows (SM-13): Select All, the count,
+    Run, Delete and the agent buttons take only the rows the search shows; a
+    row ticked before it keeps its tick and is left alone until it shows."""
+    import sys as _sys
+    import tempfile
+    import types as _types
+    from unittest import mock
+
+    from PySide6.QtCore import QPoint
+
+    from ryos import selection
+    from ryos.db import ScriptDB
+
+    def make_db():
+        tmp = Path(tempfile.mkdtemp())
+        db = ScriptDB(tmp / "select.db")
+        ids = {}
+        for group, names in (("G", ("alpha1", "alpha2", "beta1")),
+                             ("H", ("alpha3", "beta2")), ("Z", ("gamma",))):
+            db.create_group(group)
+            for name in names:
+                script = tmp / f"{name}.py"
+                script.write_text("print(1)\n", encoding="utf-8")
+                ids[name] = ("script", db.add(name, str(script), "",
+                                              _sys.executable, group))
+        for name in ("alpha pipe", "beta pipe"):
+            pid = db.create_pipeline(name, "G")
+            db.add_pipeline_step(pid, ids["beta1"][1])
+            ids[name] = ("pipeline", pid)
+        return db, ids
+
+    in_group = {"alpha1", "alpha2", "alpha pipe"}
+    cases = (
+        ("G", "beta1", in_group, "3 of 3 selected", "2 of 5 selected",
+         "Will make 3", "Delete 2 scripts and 1 pipeline?"),
+        (None, "gamma", in_group | {"alpha3"}, "4 of 4 selected", "2 of 8 selected",
+         "Will make 4", "Delete 3 scripts and 1 pipeline?"),
+    )
+    build = {"ryos._build_info": _types.SimpleNamespace(VARIANT="windows-ai")}
+    with mock.patch.dict(_sys.modules, build):
+        for surface in ("normal rows", "compact rows", "maximised list"):
+            for tab, before, found, bar, bar_after, will_make, prompt in cases:
+                where = f"{surface}, {tab or 'All'}"
+                db, ids = make_db()
+                bridge = _RecordingBridge(db)
+                win = _open_window(app, db, group=tab, compact=surface == "compact rows",
+                                   workspace=surface == "maximised list",
+                                   bridge=bridge)
+                asked: list = []
+                win.ask_yes_no = lambda title, q, asked=asked: asked.append(q) or True
+                win.inform = lambda title, text, where=where: PROBLEMS.append(
+                    f"{where}: said {title!r}: {text!r}")
+
+                def settle():
+                    for _ in range(3):
+                        app.processEvents()
+
+                def pages():
+                    return (list(win.all_pages.values()) if tab is None
+                            else [win.card_lists[tab]])
+
+                def rows():
+                    return [c for page in pages() for c in page.cards]
+
+                def boxes():
+                    return {c._name for c in rows() if c.checkbox.isChecked()}
+
+                def tick(name):
+                    page, row = next((p, c) for p in pages() for c in p.cards
+                                     if c._name == name)
+                    page.show_row(row)
+                    settle()
+                    _click_like_a_person(app, win, row, pos=QPoint(row.width() // 2, 4),
+                                         where=f"{where}: the {name} row")
+
+                def press(button, what):
+                    _click_like_a_person(app, win, button, where=f"{where}: {what}")
+
+                def expect(what, got, wanted):
+                    if got != wanted:
+                        PROBLEMS.append(f"{where}: {what}: {got!r}, not {wanted!r}")
+
+                try:
+                    win.set_select_mode(True)
+                    settle()
+                    tick(before)
+                    win.search_box.setText("alpha")
+                    settle()
+                    expect("the bar with the only ticked row hidden",
+                           win.select_label.text(), selection.HINT)
+
+                    press(win.select_all_button, "Select All")
+                    expect("Select All ticked", boxes(), found | {before})
+                    expect("the bar", win.select_label.text(), bar)
+                    expect("the button", win.select_all_button.text(), "Deselect All")
+
+                    press(win.run_selected_button, "Run selected")
+                    expect("Run selected started", sorted(bridge.started),
+                           sorted(ids[n] for n in found))
+
+                    press(win.agents_on_button, "Make available")
+                    expect("Make available asked", [will_make in q for q in asked],
+                           [True])
+                    expect("made available",
+                           {n for n in ids if db.is_agent_exposed(*ids[n])}, found)
+                    win.search_box.setText("alpha1")
+                    settle()
+                    press(win.agents_off_button, "Make unavailable")
+                    expect("left available",
+                           {n for n in ids if db.is_agent_exposed(*ids[n])},
+                           found - {"alpha1"})
+                    win.search_box.setText("alpha")
+                    settle()
+
+                    win.reload()
+                    settle()
+                    expect("ticks after a reload", boxes(), found | {before})
+                    expect("the bar after a reload", win.select_label.text(), bar)
+
+                    press(win.select_all_button, "Deselect All")
+                    expect("Deselect All left", boxes(), {before})
+                    tick("alpha1")
+                    win.search_box.clear()
+                    settle()
+                    expect("the bar with the search cleared",
+                           win.select_label.text(), bar_after)
+                    expect("the button with the search cleared",
+                           win.select_all_button.text(), "Select All")
+
+                    win.search_box.setText("alpha")
+                    settle()
+                    press(win.select_all_button, "Select All again")
+                    asked.clear()
+                    press(win.delete_selected_button, "Delete selected")
+                    settle()
+                    expect("Delete selected asked", [q.startswith(prompt) for q in asked],
+                           [True])
+                    left = {r[1] for r in db.list_all()} | {
+                        p[1] for p in db.list_pipelines("G")}
+                    expect("Delete selected left", left, set(ids) - found)
+                finally:
+                    _close_window(app, win)
+    print("  [ok] select mode with a search: Select All, the count, Run, Delete and "
+          "the agent buttons take only the rows shown; an earlier tick waits "
+          "(normal, compact, maximised, All)")
 
 
 def check_select_bar_fits(app):
@@ -9184,6 +9326,7 @@ def main() -> int:
     check_copy_paste_between_groups(app)
     check_select_mode(app)
     check_select_on_compact_and_maximised(app)
+    check_select_with_a_search(app)
     check_select_bar_fits(app)
     check_group_management(app)
     check_tray_and_close(app)

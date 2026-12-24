@@ -8,7 +8,7 @@
 
 ## Run or delete several at once
 
-**Options → Select scripts or pipelines** adds a tick box to every script and pipeline; click a row to tick it. Tick the ones you want, then **Run selected** or **Delete selected**. **Select All** ticks them all; **Options → Cancel select** leaves the mode.
+**Options → Select scripts or pipelines** adds a tick box to every script and pipeline; click a row to tick it. Tick the ones you want, then **Run selected** or **Delete selected**. **Select All** ticks all that the search shows; **Options → Cancel select** leaves the mode.
 
 ![Select mode: a yellow bar saying "2 of 13 selected" with Select All, Run selected, Make available to agents, Make unavailable to agents and Delete selected, and tick boxes beside the pipelines and scripts, two pipelines ticked](images/12-select-mode.png)
 

@@ -718,6 +718,9 @@ _Added 2026-11-05 from the behaviour map (found at step 15, `2d9175e`) and Vũ's
 Use `/devflow:fix-bug`.
 
 **Needs:** 43 (same tab; both may change `_apply_search`); 47 (the UI refresh goes first, Vũ 2026-12-15; 46 and 47 change `shell.py` too)
+
+**Tried:** 2026-12-24, design approved by Vũ; nothing failed. **Widened 2026-12-24 by Vũ:** `docs/tutorial/12-tips.md` is added to the step's files.
+
 ### 45 — UI refresh U1: Fusion style and a 6 px radius
 _Added 2026-12-15 from Vũ's decision (the UI refresh joins 2.4, ahead of the rest)._ The brief is `docs/plans/release-2.4.0-ui-brief.md` (decisions R1–R12, step U1); U2 (rows, R1–R5) already landed in `57ed4b7`. Today no `QApplication.setStyle` call exists: the stylesheet is drawn over the native Windows style, and `ryos/qtui/main.py:91` makes the app. The stylesheet still has 3 px and 4 px structure radii beside U2's 6 px panels (`ryos/qtui/stylesheet.py`: `:293`, `:327`, `:335`, `:349`, `:363`, `:453`); pills (14 px, 16 px) stay. `tests/qt_smoke.py` and `tests/session_smoke.py` make their own `QApplication` and set the stylesheet themselves (`qt_smoke.py:206`, `:250`, `:355`, `:7298`, `:8412`; `session_smoke.py:1284`), so the style must reach them through one shared call, not only `main.py`.
 **Touches:** GR-08, RC-37, the theme rows in § 15 (contrast on every theme); surfaces W N C D.
