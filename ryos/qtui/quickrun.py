@@ -39,6 +39,7 @@ class QuickRunBar(QWidget):
 
     submitted = Signal(str)
     closed = Signal()
+    opened = Signal()
 
     def __init__(self, *, base_dir: str, index, index_args: Callable[[], dict],
                  max_suggestions: int = 10, autocomplete: bool = True,
@@ -52,7 +53,7 @@ class QuickRunBar(QWidget):
         self._autocomplete = autocomplete
 
         col = QVBoxLayout(self)
-        col.setContentsMargins(8, 4, 8, 4)
+        col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(2)
         row = QHBoxLayout()
         self.entry = QLineEdit()
@@ -90,18 +91,21 @@ class QuickRunBar(QWidget):
         self.close_button.clicked.connect(self.close_bar)
 
     # -- opening and closing -------------------------------------------------
-    def open(self) -> None:
-        """Show the bar, focus it, and start building the index if needed."""
-        self.entry.clear()
+    def open(self, text: str = "") -> None:
+        """Show the bar holding ``text``, focus it, and start the index."""
+        self.entry.setText(text)
         self.show()
         self.entry.setFocus()
         if self._autocomplete:
             self._index.get(self.base_dir, **self._index_args())
+        if text:
+            self.refresh()
+        self.opened.emit()
 
     def close_bar(self) -> None:
         self.hide_suggestions()
-        self.hide()
         self.closed.emit()
+        self.hide()
 
     # -- suggestions -----------------------------------------------------------
     @property

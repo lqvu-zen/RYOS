@@ -8294,6 +8294,15 @@ class TestFileDropAndCardDetails(unittest.TestCase):
         self.assertIn("12 file(s)", text)
         self.assertEqual(text.count("x"), 10)
 
+    def test_the_search_box_offers_quick_run_only_when_it_can(self):
+        from ryos import sections
+        offered = sections.search_placeholder(True)
+        plain = sections.search_placeholder(False)
+        self.assertIn("quick-run", offered)
+        self.assertNotIn("quick-run", plain)
+        self.assertIn("Search", offered)
+        self.assertIn("Search", plain)
+
     def test_badges(self):
         from ryos import cardstyle
         self.assertEqual(cardstyle.script_badges(temp_param=False, scheduled=False), [])

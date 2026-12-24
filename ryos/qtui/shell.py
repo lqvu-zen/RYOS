@@ -31,7 +31,7 @@ from typing import Callable
 
 import shiboken6
 from PySide6.QtCore import QPoint, Qt, QTimer
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QTabBar,
                                QMainWindow, QPlainTextEdit, QPushButton,
                                QScrollArea, QSizePolicy,
@@ -54,14 +54,10 @@ from .quickrun import MainThreadInvoker, QuickRunBar
 from .running import RunningSection
 from ..jobs import live_statuses, own_runs
 from ..failurepatterns import ERROR_LINE, WARNING_LINE
-from .stylesheet import output_line_colors, stylesheet
+from .stylesheet import drawn_colors, output_line_colors, stylesheet
 from . import icons
 from .icons import IconButton, IconLabel
 from .widgets import FlowLayout, literal, set_tooltip
-
-#: Matches the Tk placeholder, so the two shells prompt identically.
-SEARCH_PLACEHOLDER = "Search scripts and pipelines…"
-
 
 class OutputPane(QWidget):
     """One output tab: its lines, coloured by tag, found in, and filtered.
@@ -449,7 +445,7 @@ class MainWindow(QMainWindow):
         self.all_pages: dict[str, GroupPage] = {}
         self.all_headers: dict[str, QLabel] = {}
         self.all_no_match: QLabel | None = None
-        self.group_banners: dict[str, QPushButton] = {}
+        self.group_base_dirs: dict[str, str] = {}
 
         # Everything a menu action may ask. Real dialogs by default; a test
         # replaces them, since each of these blocks until a person answers.
@@ -531,6 +527,16 @@ class MainWindow(QMainWindow):
         self.activity_status.setObjectName("statusSummary")
         self.activity_status.hide()
         self.statusBar().addPermanentWidget(self.activity_status)
+        self.base_folder_button = IconButton("folder", role="muted",
+                                             hover_role="text", size=14,
+                                             palette=self._palette)
+        self.base_folder_button.setObjectName("statusFolder")
+        self.base_folder_button.setMinimumWidth(24)
+        self.base_folder_button.hide()
+        self.base_folder_button.clicked.connect(
+            lambda: self.on_group_menu(self.current_group() or "",
+                                       cardmenu.BASE_DIR))
+        self.statusBar().addPermanentWidget(self.base_folder_button)
         # Always there, and quiet: one click to a suggestion or a filled-in
         # bug report. The bug button is added last so it stays far right.
         self.suggest_button = IconButton("lightbulb", role="muted",
@@ -548,6 +554,9 @@ class MainWindow(QMainWindow):
         self.bug_button.setAccessibleName("Report a bug")
         self.bug_button.clicked.connect(self.report_bug)
         self.statusBar().addPermanentWidget(self.bug_button)
+        self.group_tabs.currentChanged.connect(lambda _i: self._sync_group_context())
+        self._quick_run_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
+        self._quick_run_shortcut.activated.connect(self.open_quick_run)
         self.running.changed.connect(lambda _n: self.refresh_activity())
         self.running.ticked.connect(self._tick_running)
         self._build_menu()
@@ -556,8 +565,8 @@ class MainWindow(QMainWindow):
         self._let_bars_shrink()
         # The window's own buttons take focus from Tab, not from a click:
         # the stylesheet draws focus, and a clicked button kept the look.
-        for button in (self.add_pipeline_button, self.add_group_button,
-                       self.add_script_button, self.select_all_button):
+        for button in (self.add_script_button, self.add_more_button,
+                       self.select_all_button):
             button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         # Start in the search box, so typing filters. Qt gave the first
         # button focus instead, and drew "+ Pipeline" as if pressed.
@@ -578,7 +587,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtWidgets import QAbstractButton
         rows = [self.select_bar, self.output_findbar, self.header,
                 *self.findChildren(QFrame, "outputHeader")]
-        loose = [self.search_hint]
+        loose = [self.search_hint, self.quick_run_button]
         for widget in loose + [w for row in rows for kind in (QAbstractButton, QLabel)
                                for w in row.findChildren(kind)]:
             widget.setMinimumWidth(min(widget.minimumSizeHint().width(), 24))
@@ -596,8 +605,8 @@ class MainWindow(QMainWindow):
         return self.menu_bar
 
     def _build_header(self) -> QWidget:
-        """The header bar: the bolt and the name, the menus, and the buttons
-        that make things -- + Script filled, as the window's main action."""
+        """The header bar: the bolt and the name, the menus, and + Script as a
+        split button whose arrow offers a pipeline or a group."""
         from PySide6.QtWidgets import QMenuBar
         header = QFrame()
         header.setObjectName("appHeader")
@@ -617,18 +626,47 @@ class MainWindow(QMainWindow):
         self.menu_bar.setObjectName("appMenu")
         row.addWidget(self.menu_bar)
         row.addStretch(1)
-        self.add_pipeline_button = QPushButton(pipelinesteps.ADD_PIPELINE_LABEL)
-        self.add_pipeline_button.clicked.connect(self.new_pipeline)
-        row.addWidget(self.add_pipeline_button)
-        self.add_group_button = QPushButton("+ Group")
-        self.add_group_button.clicked.connect(self.new_group)
-        row.addWidget(self.add_group_button)
+        split = QWidget()
+        split.setObjectName("addSplit")
+        split.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        halves = QHBoxLayout(split)
+        halves.setContentsMargins(0, 0, 0, 0)
+        halves.setSpacing(1)
         self.add_script_button = QPushButton(sections.ADD_SCRIPT_LABEL)
         self.add_script_button.setObjectName("primary")
         self.add_script_button.clicked.connect(self.add_script)
-        row.addWidget(self.add_script_button)
+        halves.addWidget(self.add_script_button)
+        self.add_more_button = IconButton("chevron-down", size=14)
+        self.add_more_button.setObjectName("addMore")
+        self.add_more_button.setSizePolicy(QSizePolicy.Policy.Minimum,
+                                           QSizePolicy.Policy.Minimum)
+        set_tooltip(self.add_more_button, "Add a pipeline or a group")
+        self.add_more_button.setAccessibleName("Add a pipeline or a group")
+        self.add_more_button.clicked.connect(self._show_add_menu)
+        halves.addWidget(self.add_more_button)
+        row.addWidget(split)
+        self._tint_add_more()
         self.header = header
         return header
+
+    def _tint_add_more(self) -> None:
+        colors = drawn_colors(self._palette)
+        self.add_more_button.set_colors(colors["primary_fg"],
+                                        colors["primary_hover_fg"])
+
+    def _show_add_menu(self) -> None:
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        ink = icons.role_colors(self._palette)["menu"]
+        for label, shape, slot in (
+                (pipelinesteps.ADD_PIPELINE_LABEL, "bolt", self.new_pipeline),
+                ("+ Group", "folder", self.new_group)):
+            action = menu.addAction(icons.icon(shape, ink), label)
+            action.triggered.connect(lambda _c=False, go=slot: go())
+        menu.ensurePolished()
+        button = self.add_more_button
+        self.popup(menu, button.mapToGlobal(
+            QPoint(button.width() - menu.sizeHint().width(), button.height())))
 
     def _build_top(self) -> QWidget:
         top = QWidget()
@@ -636,9 +674,12 @@ class MainWindow(QMainWindow):
         col.setContentsMargins(14, 10, 14, 4)
         col.setSpacing(8)
 
-        row = QHBoxLayout()
+        self.search_row = QWidget()
+        self.search_row.setObjectName("searchRow")
+        row = QHBoxLayout(self.search_row)
+        row.setContentsMargins(0, 0, 0, 0)
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText(SEARCH_PLACEHOLDER)
+        self.search_box.setPlaceholderText(sections.search_placeholder(False))
         self.search_box.setClearButtonEnabled(True)
         self.search_box.textChanged.connect(self._apply_search)
         self.search_box.installEventFilter(self)
@@ -646,7 +687,17 @@ class MainWindow(QMainWindow):
         self.search_hint = QLabel("")
         self.search_hint.setObjectName("cardPath")
         row.addWidget(self.search_hint)
-        col.addLayout(row)
+        self.quick_run_button = IconButton("bolt", "Ctrl+K", role="muted",
+                                           hover_role="text", size=14,
+                                           palette=self._palette)
+        self.quick_run_button.setObjectName("quiet")
+        set_tooltip(self.quick_run_button,
+                    "Quick Run a file from this group's folder (Ctrl+K)")
+        self.quick_run_button.setAccessibleName("Quick Run")
+        self.quick_run_button.clicked.connect(self.open_quick_run)
+        self.quick_run_button.hide()
+        row.addWidget(self.quick_run_button)
+        col.addWidget(self.search_row)
 
         self._top_col = col
         col.addWidget(self._build_select_bar())
@@ -688,7 +739,6 @@ class MainWindow(QMainWindow):
         self.new_group_button.setObjectName("newGroupPill")
         set_tooltip(self.new_group_button, "New group")
         self.new_group_button.clicked.connect(self.new_group)
-        # Just after the last pill, where the next group will appear.
         self.group_tab_bar.set_trailing(self.new_group_button)
         col.addWidget(self.group_tabs, 1)
         col.addWidget(self.running)
@@ -1042,31 +1092,9 @@ class MainWindow(QMainWindow):
         hcol = QVBoxLayout(holder)
         hcol.setContentsMargins(0, 0, 0, 0)
         hcol.setSpacing(2)
-        quick = (self._build_quick_run(group_name, base_dir)
-                 if base_dir and self._settings.get("quick_run_enabled", True)
-                 else None)
-        if group_name:
-            from .widgets import ElidedLabel
-            banner = ElidedLabel(sections.banner_text(base_dir))
-            banner.setObjectName("groupBanner" if base_dir else "groupBannerEmpty")
-            banner.setCursor(Qt.CursorShape.PointingHandCursor)
-            # A label, so a long folder is shortened instead of widening the
-            # page; clicking it opens the base-folder dialog.
-            banner.mousePressEvent = (
-                lambda _e, g=group_name: self.on_group_menu(g, cardmenu.BASE_DIR))
-            # Quick Run shares the banner's row: on a row of its own it cost a
-            # line of every group page before the first card.
-            row = QHBoxLayout()
-            row.setSpacing(6)
-            row.addWidget(IconLabel("folder", role="muted", size=15,
-                                    palette=self._palette))
-            row.addWidget(banner, 1)
-            if quick is not None:
-                row.addWidget(quick[0])
-            hcol.addLayout(row)
-            self.group_banners[group_name] = banner
-        if quick is not None:
-            hcol.addWidget(quick[1])
+        if base_dir and self._settings.get("quick_run_enabled", True):
+            self._build_quick_run(group_name, base_dir)
+        self.group_base_dirs[group_name] = base_dir
         hcol.addWidget(scroll, 1)
         index = self.group_tabs.addTab(
             holder, literal(label if label is not None else group_name))
@@ -1126,7 +1154,7 @@ class MainWindow(QMainWindow):
         scroll.setWidget(body)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        index = self.group_tabs.addTab(scroll, sections.ALL_LABEL)
+        index = self.group_tabs.insertTab(0, scroll, sections.ALL_LABEL)
         # No key: the All tab is not a group, so nothing can be dropped on,
         # renamed or reordered into it. Tabs keyed None are skipped by all three.
         self.group_tab_bar.setTabData(index, None)
@@ -1308,27 +1336,73 @@ class MainWindow(QMainWindow):
         for bar in self.quick_run_bars.values():
             bar.on_index_ready(base_dir)
 
-    def _build_quick_run(self, group_name: str, base_dir: str) -> tuple:
-        """(the toggle, the bar) -- the toggle sits beside the folder banner.
-
-        Neutral, not filled: filled near-black in the light themes, it was the
-        heaviest thing on the page, outweighing the green Run buttons.
-        """
-        toggle = IconButton("bolt", "Quick Run", role="link", hover_role="link",
-                            size=14, palette=self._palette)
-        toggle.setObjectName("quickRunToggle")
+    def _build_quick_run(self, group_name: str, base_dir: str) -> None:
+        """The group's bar, placed under the search row it takes the place of."""
         bar = QuickRunBar(
             base_dir=base_dir, index=self._quick_run_index(),
             index_args=self._qr_index_args,
             max_suggestions=self._settings.get("quick_run_max_suggestions", 10),
             autocomplete=self._settings.get("quick_run_autocomplete", True))
         bar.hide()
-        toggle.clicked.connect(
-            lambda: bar.close_bar() if bar.isVisible() else bar.open())
         bar.submitted.connect(
             lambda raw, g=group_name, b=base_dir: self.quick_run_submit(g, b, raw))
+        bar.opened.connect(self.search_row.hide)
+        bar.closed.connect(lambda b=bar: self._on_quick_run_closed(b))
+        self._top_col.insertWidget(self._top_col.indexOf(self.search_row) + 1, bar)
+        QWidget.setTabOrder(self.search_box, bar.entry)
+        QWidget.setTabOrder(bar.entry, bar.run_button)
+        QWidget.setTabOrder(bar.run_button, bar.close_button)
         self.quick_run_bars[group_name] = bar
-        return toggle, bar
+
+    def open_quick_run(self) -> None:
+        bar = self.quick_run_bars.get(self.current_group() or "")
+        if bar is None:
+            return
+        if not bar.isHidden():
+            bar.entry.setFocus()
+            bar.entry.selectAll()
+            return
+        text = self.search_box.text()
+        self.search_box.clear()
+        bar.open(text)
+
+    def _close_quick_run(self, keep: QuickRunBar | None = None) -> None:
+        for bar in list(self.quick_run_bars.values()):
+            if bar is not keep and not bar.isHidden():
+                bar.close_bar()
+
+    def _on_quick_run_closed(self, bar: QuickRunBar) -> None:
+        focused = self.focusWidget()
+        held = focused is not None and bar.isAncestorOf(focused)
+        self.search_row.show()
+        if held:
+            self.search_box.setFocus()
+
+    def _sync_group_context(self) -> None:
+        group = self.current_group()
+        bar = self.quick_run_bars.get(group) if group is not None else None
+        self._close_quick_run(keep=bar)
+        self.search_box.setPlaceholderText(
+            sections.search_placeholder(bar is not None))
+        self.quick_run_button.setVisible(bar is not None)
+        self.base_folder_button.setVisible(bool(group))
+        self._fit_base_folder()
+
+    def _fit_base_folder(self) -> None:
+        group = self.current_group()
+        if not group:
+            return
+        button = self.base_folder_button
+        text = sections.banner_text(self.group_base_dirs.get(group, ""))
+        button.ensurePolished()
+        metrics = button.fontMetrics()
+        button.setText("x")
+        chrome = button.sizeHint().width() - metrics.horizontalAdvance("x")
+        room = max(0, self.width() * 2 // 5 - chrome)
+        button.setText(literal(metrics.elidedText(
+            text, Qt.TextElideMode.ElideMiddle, room)))
+        set_tooltip(button, text)
+        button.setAccessibleName(f"Base folder: {text}")
 
     def quick_run_submit(self, group_name: str, base_dir: str, raw: str, *,
                          choose=None, on_error=None) -> bool:
@@ -1459,6 +1533,7 @@ class MainWindow(QMainWindow):
         if first_load:
             current = grouping.initial_group(self._settings, named)
         self.show_group(current)
+        self._sync_group_context()
         if kept_select:
             self.set_select_mode(True)
             for card in self.selectable_cards():
@@ -1478,6 +1553,11 @@ class MainWindow(QMainWindow):
             self.load_from_db(self._db)
 
     def _clear_groups(self) -> None:
+        self._close_quick_run()
+        for bar in self.quick_run_bars.values():
+            bar.deleteLater()
+        self.quick_run_bars.clear()
+        self.group_base_dirs.clear()
         while self.group_tabs.count():
             widget = self.group_tabs.widget(0)
             self.group_tabs.removeTab(0)
@@ -1487,9 +1567,7 @@ class MainWindow(QMainWindow):
         self.all_pages = {}
         self.all_headers = {}
         self.all_no_match = None
-        self.group_banners = {}
         self._records.clear()
-        self.quick_run_bars.clear()
 
     def current_group(self) -> str | None:
         index = self.group_tabs.currentIndex()
@@ -1721,6 +1799,7 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         self._guard_geometry()
         self._remember_normal()
+        self._fit_base_folder()
 
     def set_start_with_windows(self, on: bool) -> None:
         try:
@@ -2552,9 +2631,9 @@ class MainWindow(QMainWindow):
             return
         self._db.reorder_groups(grouping.group_order(keys))
         self._apply_search(self.search_box.text())
-        tail = [k for k in ("", None) if k in keys]
-        if keys[len(keys) - len(tail):] != tail:
-            self._defer_reload()        # Ungrouped and All go back to the end
+        expected = ([None] if None in keys else []) + grouping.group_order(keys)
+        if keys != expected + ([""] if "" in keys else []):
+            self._defer_reload()
 
     def export_all(self) -> None:
         if self._db is None:
@@ -3413,6 +3492,7 @@ class MainWindow(QMainWindow):
         elif place == "activity":
             self.set_activity_shown(not self.activity_shown)
         elif place == "search":
+            self._close_quick_run()
             self.search_box.setFocus(Qt.FocusReason.ShortcutFocusReason)
             self.search_box.selectAll()
         elif place == "appearance":
@@ -3579,6 +3659,7 @@ class MainWindow(QMainWindow):
         self._palette = palette
         self.setStyleSheet(stylesheet(palette))
         icons.retint_all(self, palette)
+        self._tint_add_more()
         self._tint_tab_closes()
         roles = icons.role_colors(palette)
         for action, shape, danger in self._menu_icons:

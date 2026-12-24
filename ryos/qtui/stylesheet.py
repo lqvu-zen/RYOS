@@ -103,17 +103,12 @@ def drawn_colors(c: dict) -> dict:
         "step_fg": _readable_on(c["out_stdout"], (c["out_bg"],)),
         "step_fail_fg": _readable_on(c["error"], (c["out_bg"],)),
         "step_ok_fg": _readable_on(c["running"], (c["out_bg"],)),
-        # The outline of + Pipeline and + Group. Words alone on the header
-        # read as labels, not buttons; the edge is held to 3:1, the minimum
-        # for a control's boundary, since it is the only thing that says so.
         "header_edge": _edge(_mix(c["header_bg"], _legible(c["fg_on_dark"], c["header_bg"]), 0.3),
                              c["header_bg"], floor=GLYPH_MIN),
         # A group pill: the chosen one is the body text colour, filled, with
         # the window colour for ink; the others are muted words on the window.
         "pill_fg": _legible(c["bg"], c["name_fg"]),
         "pill_idle_fg": _legible(c["path_fg"], c["bg"], c["tab_inactive_hover"]),
-        # An unchosen pill's outline: the only thing that says it is a button,
-        # so held to 3:1, like the header's outlined buttons.
         "pill_edge": _edge(c["border"], c["bg"], c["tab_inactive_hover"], floor=GLYPH_MIN),
         # A neutral button's outline. In Light its fill is 1.01:1 against the
         # window, so without an edge Save and Cancel read as plain text.
@@ -327,6 +322,7 @@ QPushButton#quiet {{
     border-radius: 6px; padding: 4px 8px; min-height: 24px;
 }}
 QPushButton#quiet:hover {{ background: {c['accent_wash']}; color: {c['name_fg']}; }}
+QWidget#searchRow QPushButton#quiet {{ padding-top: 0; padding-bottom: 0; }}
 /* Quiet: an icon in the muted ink, boxed only under the pointer, so Run --
    round and filled -- is the one thing on the row that looks pressable. */
 QFrame#card QPushButton {{
@@ -402,9 +398,6 @@ QTabBar#groupTabBar::tab {{
     font-weight: 600;
 }}
 QTabBar#groupTabBar::tab:hover {{ background: {c['tab_inactive_hover']}; }}
-/* All comes last: the gap before it holds the + for a new group, which
-   belongs with the groups. */
-QTabBar#groupTabBar::tab:last, QTabBar#groupTabBar::tab:only-one {{ margin-left: 34px; }}
 QTabBar#groupTabBar::tab:selected {{
     background: {c['name_fg']};
     color: {d['pill_fg']};
@@ -579,6 +572,13 @@ QPushButton#statusBug, QPushButton#statusSuggest {{
 }}
 QPushButton#statusBug:hover, QPushButton#statusBug:focus,
 QPushButton#statusSuggest:hover, QPushButton#statusSuggest:focus {{ background: {c['accent_wash']}; }}
+QPushButton#statusFolder {{
+    background: transparent; border: none; border-radius: 6px; padding: 0 8px;
+    color: {d['status_fg']}; font-size: 9pt; min-height: 24px;
+}}
+QPushButton#statusFolder:hover, QPushButton#statusFolder:focus {{
+    background: {c['accent_wash']}; color: {c['name_fg']};
+}}
 QToolTip {{
     background: {c['tooltip_bg']};
     color: {d['tooltip_fg']};
@@ -608,9 +608,8 @@ QFrame#updateBanner QLabel {{ background: transparent; color: {c['name_fg']}; }}
 QFrame#hoverPreview {{ background: {c['card_bg']}; border: 1px solid {c['border']}; }}
 
 /* --- header bar ----------------------------------------------------- */
-/* The theme's header colour, holding the menus and what makes things.
-   + Script, the one filled, is the main action; + Pipeline and + Group are
-   outlined, so they read as buttons and not as labels. */
+/* The theme's header colour, holding the menus and + Script, the one filled
+   thing: a split button whose arrow offers a pipeline or a group. */
 QFrame#appHeader {{ background: {c['header_bg']}; border: none; }}
 QFrame#appHeader QLabel {{ background: transparent; color: {d['header_fg']}; }}
 QLabel#appTitle {{ font-size: 13pt; font-weight: 700; }}
@@ -632,32 +631,24 @@ QFrame#appHeader QPushButton#primary:hover {{
     background: {c['accent2']}; color: {d['primary_hover_fg']};
     border-color: {c['accent2']};
 }}
+QWidget#addSplit {{ background: transparent; }}
+QFrame#appHeader QPushButton#addMore {{
+    background: {c['accent']}; border: 1px solid {c['accent']}; padding: 5px 6px;
+}}
+QFrame#appHeader QPushButton#addMore:hover, QFrame#appHeader QPushButton#addMore:pressed {{
+    background: {c['accent2']}; border-color: {c['accent2']};
+}}
+QFrame#appHeader QPushButton#primary {{
+    border-top-right-radius: 0; border-bottom-right-radius: 0;
+}}
+QFrame#appHeader QPushButton#addMore {{
+    border-top-left-radius: 0; border-bottom-left-radius: 0;
+}}
 QMenuBar#appMenu {{ background: transparent; color: {d['header_fg']}; }}
 QMenuBar#appMenu::item {{ background: transparent; padding: 4px 8px; border-radius: 6px; }}
 QMenuBar#appMenu::item:selected, QMenuBar#appMenu::item:pressed {{
     background: {header_hover};
 }}
-
-/* --- group banner -------------------------------------------------- */
-/* The group's folder: a line of muted text over the sections, which
-   opens the folder dialog when clicked -- not a box of its own. */
-QLabel#groupBanner, QLabel#groupBannerEmpty {{
-    background: transparent;
-    border: none;
-    color: {d['muted_fg']};
-    font-size: 9pt;
-    padding: 2px 2px;
-}}
-QLabel#groupBanner:hover, QLabel#groupBannerEmpty:hover {{ color: {c['name_fg']}; }}
-QPushButton#quickRunToggle {{
-    background: transparent;
-    border: none;
-    color: {d['tab_selected_fg']};
-    font-weight: 600;
-    padding: 2px 6px;
-    min-height: 24px;
-}}
-QPushButton#quickRunToggle:hover {{ background: {c['accent_wash']}; }}
 
 /* --- sections ------------------------------------------------------ */
 QPushButton#sectionHeader {{
@@ -791,13 +782,13 @@ QPushButton#primary:focus, QPushButton:default:focus {{
 }}
 QFrame#card QPushButton:focus, QPushButton#detailLink:focus,
 QPushButton#detailStar:focus, QPushButton#quiet:focus,
-QPushButton#quickRunToggle:focus, QFrame#outputHeader QPushButton:focus {{
+QFrame#outputHeader QPushButton:focus {{
     background: {c['accent_wash']}; border: none;
 }}
 QFrame#appHeader QPushButton:focus {{
     background: {header_hover}; border: 1px solid {d['header_fg']};
 }}
-QFrame#appHeader QPushButton#primary:focus {{
+QFrame#appHeader QPushButton#primary:focus, QFrame#appHeader QPushButton#addMore:focus {{
     background: {c['accent2']}; border: 1px solid {d['primary_fg']};
 }}
 

@@ -248,7 +248,7 @@ def step_groups_and_scripts(s: Session, project: Path) -> None:
         if not dlg.save():
             problem("the script dialog did not save")
     s.expect_dialog("ScriptDialog", fill_script)
-    add = next(b for b in win.findChildren(type(win.add_pipeline_button))
+    add = next(b for b in win.findChildren(type(win.add_script_button))
                if b.text() == "+ Script")
     add.click()
     s.pump(0.3)

@@ -102,14 +102,20 @@ def all_view_groups(groups, has_ungrouped: bool) -> list[tuple[str, str | None]]
     return blocks
 
 
-# --- the group banner -------------------------------------------------------------
-
 NO_BASE_DIR = "No base folder — click to set"
 
 
 def banner_text(base_dir: str) -> str:
-    """The banner at the top of a group: its base folder, or how to set one."""
+    """A group's base folder as the status bar shows it, or how to set one."""
     return base_dir or NO_BASE_DIR
+
+
+SEARCH_HINT = "Search scripts and pipelines…"
+QUICK_RUN_HINT = "Search, or type to quick-run…"
+
+
+def search_placeholder(quick_run: bool) -> str:
+    return QUICK_RUN_HINT if quick_run else SEARCH_HINT
 
 
 # --- moving through the rows by keyboard ---------------------------------------------

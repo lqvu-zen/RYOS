@@ -23,7 +23,7 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Callable
 
-from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPoint, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QDrag
 from PySide6.QtWidgets import QFrame, QTabBar, QVBoxLayout, QWidget
 
@@ -255,48 +255,61 @@ class GroupTabBar(QTabBar):
     TAB_BOTTOM_MARGIN = 8
 
     def set_trailing(self, widget: QWidget) -> None:
-        """Keep ``widget`` just after the last tab, wherever that is."""
+        """Keep ``widget`` beside the bar's end, outside the bar's own width."""
+        tabs = self.parentWidget()
         self._trailing = widget
-        widget.setParent(self)
+        widget.setParent(tabs)
+        widget.ensurePolished()
+        widget.adjustSize()
+        tabs.installEventFilter(self)
         widget.show()
         self._place_trailing()
 
-    def sizeHint(self):                                # noqa: N802
-        hint = super().sizeHint()
-        if self._trailing is not None:
-            hint.setWidth(hint.width() + self._trailing.sizeHint().width()
-                          + 2 * self.TRAILING_GAP)
-        return hint
-
-    def tabLayoutChange(self) -> None:                 # noqa: N802
-        super().tabLayoutChange()
-        self._place_trailing()
+    def eventFilter(self, obj, event) -> bool:         # noqa: N802
+        widget = self._trailing
+        if (widget is not None and obj is widget.parentWidget()
+                and event.type() == QEvent.Type.Resize):
+            self.setMaximumWidth(max(0, event.size().width() - widget.width()
+                                     - self.TRAILING_GAP))
+        return super().eventFilter(obj, event)
 
     def resizeEvent(self, event) -> None:              # noqa: N802
         super().resizeEvent(event)
+        self._scroll_to_current()
         self._place_trailing()
+
+    def moveEvent(self, event) -> None:                # noqa: N802
+        super().moveEvent(event)
+        self._place_trailing()
+
+    def showEvent(self, event) -> None:                # noqa: N802
+        super().showEvent(event)
+        if self._trailing is not None:
+            self._trailing.show()
+            self._place_trailing()
+
+    def hideEvent(self, event) -> None:                # noqa: N802
+        super().hideEvent(event)
+        if self._trailing is not None:
+            self._trailing.hide()
+
+    def _scroll_to_current(self) -> None:
+        current = self.currentIndex()
+        if current > 0:
+            blocker = QSignalBlocker(self)
+            self.setCurrentIndex(0)
+            self.setCurrentIndex(current)
+            blocker.unblock()
 
     def _place_trailing(self) -> None:
         w = self._trailing
         if w is None:
             return
         w.adjustSize()
-        # In the gap the stylesheet leaves before All (the last tab): after
-        # the last group, or -- with All alone, on a first launch -- before
-        # it. It used to go after a lone All and was drawn over it.
-        n = self.count()
-        last = self.tabRect(n - 2 if n >= 2 else n - 1) if n else None
-        if last is None:
-            x = 0
-        elif n >= 2:
-            x = last.right() + self.TRAILING_GAP
-        else:
-            x = last.left() + self.TRAILING_GAP
-        x = max(0, min(x, self.width() - w.width()))
-        band = (last.height() - self.TAB_BOTTOM_MARGIN) if last is not None \
-            else self.height()
-        top = last.top() if last is not None else 0
-        w.move(x, top + max(0, (band - w.height()) // 2))
+        bar = self.geometry()
+        band = bar.height() - self.TAB_BOTTOM_MARGIN
+        w.move(bar.right() + 1 + self.TRAILING_GAP,
+               bar.top() + max(0, (band - w.height()) // 2))
         w.raise_()
 
     def tab_keys(self) -> list:

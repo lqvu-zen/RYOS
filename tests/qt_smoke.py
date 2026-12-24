@@ -1896,7 +1896,7 @@ def check_drag_and_drop(app):
     # Tabs are keyed by group, so "Ungrouped" maps back to ""; All has no key.
     keys = [win.group_tab_bar.tabData(i) for i in range(win.group_tabs.count())]
     labels = [win.group_tabs.tabText(i) for i in range(win.group_tabs.count())]
-    if keys != ["G", "H", "", None] or labels[-2:] != ["Ungrouped", "All"]:
+    if keys != [None, "G", "H", ""] or (labels[0], labels[-1]) != ("All", "Ungrouped"):
         PROBLEMS.append(f"tabs were {list(zip(labels, keys))}")
 
     # -- reorder: drop "c" above "a" -----------------------------------------
@@ -3330,12 +3330,13 @@ def check_group_management(app):
     if db.list_groups() != ["C", "A", "B", "New"]:
         PROBLEMS.append(f"dragging tab C to the front stored {db.list_groups()}")
 
-    # Ungrouped, then All, cannot stay anywhere but last.
-    for key in ("", None):
-        bar.moveTab(bar.tab_keys().index(key), 0)
+    for key, where in (("", 0), (None, -1)):
+        bar.moveTab(bar.tab_keys().index(key),
+                    where if where >= 0 else bar.count() - 1)
         mouse(QEvent.Type.MouseButtonRelease, QPoint(5, 5), Qt.MouseButton.NoButton)
         settle()
-    if bar.tab_keys()[-2:] != ["", None] or db.list_groups() != ["C", "A", "B", "New"]:
+    if bar.tab_keys() != [None, "C", "A", "B", "New", ""] \
+            or db.list_groups() != ["C", "A", "B", "New"]:
         PROBLEMS.append(f"after moving Ungrouped: tabs {bar.tab_keys()}, "
                         f"stored {db.list_groups()}")
 
@@ -3386,7 +3387,7 @@ def check_group_management(app):
         PROBLEMS.append("Delete All asked with nothing to delete")
 
     print("  [ok] group management: + makes and shows a group, a mouse drag "
-          "reorders tabs, Ungrouped stays last, export/import round-trips, "
+          "reorders tabs, All stays first and Ungrouped last, export/import round-trips, "
           "Delete All names the real count")
     win.hide()
     win.deleteLater()
@@ -4670,7 +4671,7 @@ def check_all_tab(app):
     # -- where the tabs go, and what the All page holds ---------------------------------
     win, db, ids, saved = make()
     bar = win.group_tab_bar
-    if bar.tab_keys() != ["A", "B", "", None] or win.group_tabs.tabText(3) != "All":
+    if bar.tab_keys() != [None, "A", "B", ""] or win.group_tabs.tabText(0) != "All":
         PROBLEMS.append(f"tabs were {bar.tab_keys()}")
     if win.current_group() != "A":
         PROBLEMS.append("with nothing remembered, it did not open on the first group")
@@ -4686,7 +4687,7 @@ def check_all_tab(app):
     # -- the All tab is not a group -------------------------------------------------------
     shown: list = []
     win.popup = lambda menu, pos: shown.append(menu)
-    rect = bar.tabRect(3)
+    rect = bar.tabRect(0)
     app.sendEvent(bar, QContextMenuEvent(QContextMenuEvent.Reason.Mouse, rect.center(),
                                          bar.mapToGlobal(rect.center())))
     if shown:
@@ -4769,7 +4770,7 @@ def check_all_tab(app):
         PROBLEMS.append("the Add button does not match the message that names it")
     win.deleteLater()
 
-    print("  [ok] all tab: last, headed blocks with Other, not a group (menu, drop), "
+    print("  [ok] all tab: first, headed blocks with Other, not a group (menu, drop), "
           "drops and collapse work inside it, select spans groups, last group "
           "remembered and honoured, empty and ungrouped-only cases")
 
@@ -4982,12 +4983,19 @@ def check_run_with_params_and_new_pipeline(app):
     told: list = []
     win.inform = lambda title, text: told.append(title)
     win.ask_text = lambda title, prompt, initial: "Deploy"
+    def add_pipeline():
+        menus: list = []
+        win.popup = lambda menu, _pos: menus.append(menu)
+        win.add_more_button.click()
+        next(a for a in menus[-1].actions()
+             if a.text() == pipelinesteps.ADD_PIPELINE_LABEL).trigger()
+
     win.show_group(None)
-    win.add_pipeline_button.click()
+    add_pipeline()
     if told != [pipelinesteps.SELECT_GROUP_FIRST[0]] or db.list_pipelines("G"):
         PROBLEMS.append("+ Pipeline on the All tab did not ask for a group first")
     win.show_group("G")
-    win.add_pipeline_button.click()
+    add_pipeline()
     made = db.list_pipelines("G")
     if [p[1] for p in made] != ["Deploy"] or len(opened) != 1 \
             or opened[0].pipeline_id != made[0][0] or win.current_group() != "G":
@@ -5607,19 +5615,24 @@ def check_badges_banner_previews(app):
         PROBLEMS.append(f"the pipeline badges were {got}")
 
     # -- the group banner ----------------------------------------------------------------
-    if win.group_banners["G"].full_text() != sections.banner_text(str(tmp)) \
-            or win.group_banners["H"].full_text() != sections.banner_text(""):
-        PROBLEMS.append("the group banners did not show the base folder or the hint")
-    if "" in win.group_banners:
-        PROBLEMS.append("Ungrouped got a base-folder banner")
-    press = QMouseEvent(QEvent.Type.MouseButtonPress, QPointF(5, 5),
-                        QPointF(win.group_banners["H"].mapToGlobal(
-                            win.group_banners["H"].rect().topLeft())),
-                        Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton,
-                        Qt.KeyboardModifier.NoModifier)
-    app.sendEvent(win.group_banners["H"], press)
+    folder = win.base_folder_button
+    if not folder.isVisible() or folder.toolTip() != sections.banner_text(str(tmp)):
+        PROBLEMS.append("G's base folder was not in the status bar")
+    win.show_group("H")
+    win.resize(1200, 700)
+    settle()
+    if folder.text() != sections.banner_text(""):
+        PROBLEMS.append(f"a group with no folder showed {folder.text()!r}, not the hint")
+    folder.click()
     if not dialogs or not isinstance(dialogs[-1], GroupBaseDirDialog):
-        PROBLEMS.append("clicking the banner did not open the base-folder dialog")
+        PROBLEMS.append("clicking the folder did not open the base-folder dialog")
+    for group in ("", None):
+        win.show_group(group)
+        settle()
+        if folder.isVisible():
+            PROBLEMS.append(f"the status bar showed a base folder on {group!r}")
+    win.show_group("G")
+    settle()
 
     # -- a pipeline's steps, from a click on its step count --------------------------------
     steps = card(win, "pipe", "pipelines").steps_label
@@ -5677,9 +5690,280 @@ def check_badges_banner_previews(app):
 
     print("  [ok] badges, banner, previews: temp-param and scheduled badges, "
           "outside-folder badge on a script and on a pipeline step, kept on compact rows, "
-          "pipeline badge, banners with the folder or the hint and a click to set "
+          "pipeline badge, the status-bar folder or hint and a click to set "
           "it, steps popup with ∥ and overrides, hover preview on compact cards "
           "only and only when on")
+
+
+def check_header_and_pills(app):
+    """The split + Script button, the + after the pills, and the status bar's
+    base folder, in every layout and at the narrowest width."""
+    import tempfile
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from ryos import pipelinesteps, sections
+    from ryos.db import ScriptDB
+    from ryos.qtui.scriptdialog import ScriptDialog
+    from ryos.qtui.shell import MainWindow
+    from ryos.qtui.smalldialogs import GroupBaseDirDialog, NewGroupDialog
+    from ryos.themes import REFERENCE
+
+    def settle():
+        for _ in range(5):
+            app.processEvents()
+
+    before = len(PROBLEMS)
+    for layout in ("normal", "compact", "maximised"):
+        tmp = Path(tempfile.mkdtemp())
+        long_base = str(tmp / ("a very long folder name " * 4).strip())
+        db = ScriptDB(tmp / "head.db")
+        for i in range(9):
+            db.create_group(f"Group {i}", base_dir=long_base if i == 0 else "")
+        db.add("tool", str(tmp / "t.py"), "", "", "Group 0")
+        db.add("loose", str(tmp / "l.py"), "", "", "")
+        maximised = layout == "maximised"
+        win = MainWindow(REFERENCE["light"], settings={
+            "quick_run_enabled": False, "compact_mode": layout == "compact",
+            "window_width": 1600 if maximised else 480})
+        dialogs: list = []
+        menus: list = []
+        win.run_dialog = dialogs.append
+        win.popup = lambda menu, _pos: menus.append(menu)
+        win.ask_text = lambda *_a: f"made {len(dialogs)}"
+        win.load_from_db(db)
+        win.show()
+        if maximised:
+            win.set_workspace(True)
+        settle()
+        bar, plus = win.group_tab_bar, win.new_group_button
+        tabs = win.group_tabs
+
+        for how in ("click", "Space"):
+            dialogs.clear()
+            menus.clear()
+            for button in (win.add_script_button, win.add_more_button):
+                if how == "click":
+                    _click_like_a_person(app, win, button,
+                                         where=f"{layout} {button.objectName()}")
+                else:
+                    button.setFocus(Qt.FocusReason.TabFocusReason)
+                    QTest.keyClick(button, Qt.Key.Key_Space)
+                settle()
+            if not dialogs or not isinstance(dialogs[0], ScriptDialog):
+                PROBLEMS.append(f"{layout}: {how} on + Script opened {dialogs}")
+            offered = [a.text() for a in menus[-1].actions()] if menus else []
+            if offered != [pipelinesteps.ADD_PIPELINE_LABEL, "+ Group"]:
+                PROBLEMS.append(f"{layout}: {how} on the arrow offered {offered}")
+                continue
+            dialogs.clear()
+            have = len(db.list_pipelines("Group 0"))
+            menus[-1].actions()[0].trigger()
+            settle()
+            if len(db.list_pipelines("Group 0")) != have + 1 or len(dialogs) != 1:
+                PROBLEMS.append(f"{layout}: {how} + Pipeline made no pipeline")
+            dialogs.clear()
+            menus[-1].actions()[1].trigger()
+            if not dialogs or not isinstance(dialogs[-1], NewGroupDialog):
+                PROBLEMS.append(f"{layout}: {how} + Group opened {dialogs}")
+
+        if maximised:
+            if plus.isVisible():
+                PROBLEMS.append("maximised: the + pill stayed without its pills")
+            win.set_workspace(False)
+            settle()
+            if not plus.isVisible():
+                PROBLEMS.append("restored: the + pill did not come back")
+        else:
+            if win.minimumSizeHint().width() > 480:
+                PROBLEMS.append(f"{layout}: the window cannot be 480 px wide "
+                                f"({win.minimumSizeHint().width()})")
+            if bar.tab_keys()[:2] != [None, "Group 0"] or bar.tabRect(0).x() != 0:
+                PROBLEMS.append(f"{layout}: All was not first and in view at "
+                                f"launch (x {bar.tabRect(0).x()})")
+            for group in ("Group 0", "Group 4", "Group 8"):
+                win.show_group(group)
+                settle()
+                spot = plus.geometry()
+                if (not plus.isVisible() or spot.intersects(bar.geometry())
+                        or spot.right() > tabs.width() - 1):
+                    PROBLEMS.append(f"{layout}, {group}: the + pill at {spot} "
+                                    f"against the pills {bar.geometry()} in "
+                                    f"{tabs.width()} px")
+            win.show_group("Group 0")
+            settle()
+
+        if maximised:
+            win.show_group("Group 0")
+            settle()
+        folder = win.base_folder_button
+        suggest, bug = win.suggest_button, win.bug_button
+        if (not folder.isVisible() or folder.toolTip() != long_base
+                or folder.accessibleName() != f"Base folder: {long_base}"
+                or "…" not in folder.text()):
+            PROBLEMS.append(f"{layout}: the folder button reads {folder.text()!r}")
+        if not (folder.geometry().right() < suggest.geometry().left()
+                < bug.geometry().left()):
+            PROBLEMS.append(f"{layout}: the status bar overlaps: {folder.geometry()} "
+                            f"{suggest.geometry()} {bug.geometry()}")
+        dialogs.clear()
+        folder.setFocus(Qt.FocusReason.TabFocusReason)
+        QTest.keyClick(folder, Qt.Key.Key_Space)
+        settle()
+        if not dialogs or not isinstance(dialogs[-1], GroupBaseDirDialog):
+            PROBLEMS.append(f"{layout}: Space on the folder opened {dialogs}")
+        win.show_group("Group 1")
+        if not maximised:
+            win.resize(1200, 700)
+        settle()
+        if folder.text() != sections.NO_BASE_DIR:
+            PROBLEMS.append(f"{layout}: unset folder reads {folder.text()!r}")
+        _close_window(app, win)
+    if len(PROBLEMS) == before:
+        print("  [ok] header and pills: + Script and its arrow by click and Space, "
+              "All first and the + clear of nine groups at 480 px, hidden "
+              "maximised, the folder button fits the status bar")
+
+
+def check_quick_run_from_search(app):
+    """Quick Run opens in the search box's place, with what was typed."""
+    import tempfile
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from ryos import sections
+    from ryos.db import ScriptDB
+    from ryos.qtui.shell import MainWindow
+    from ryos.themes import REFERENCE
+
+    def settle():
+        for _ in range(5):
+            app.processEvents()
+
+    before = len(PROBLEMS)
+    for layout in ("normal", "compact", "maximised"):
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / "alpha_tool.py").write_text("print(1)\n", encoding="utf-8")
+        db = ScriptDB(tmp / "search.db")
+        db.create_group("G", base_dir=str(tmp))
+        db.create_group("H")
+        db.add("zeta", str(tmp / "z.py"), "", "", "G")
+        db.add("loose", str(tmp / "l.py"), "", "", "")
+
+        def make(enabled=True):
+            win = MainWindow(REFERENCE["light"], settings={
+                "quick_run_enabled": enabled,
+                "compact_mode": layout == "compact"})
+            win.resize(1600, 900) if layout == "maximised" else win.resize(560, 700)
+            win.load_from_db(db)
+            win.show()
+            win.activateWindow()
+            if layout == "maximised":
+                win.set_workspace(True)
+            win.show_group("G")
+            settle()
+            return win
+
+        def ctrl_k(win):
+            QTest.keyClick(QApplication.focusWidget() or win, Qt.Key.Key_K,
+                           Qt.KeyboardModifier.ControlModifier)
+            settle()
+
+        win = make()
+        box, hint = win.search_box, win.quick_run_button
+
+        def offered():
+            return (box.placeholderText() == sections.QUICK_RUN_HINT
+                    and hint.isVisible())
+
+        def plain():
+            return (box.placeholderText() == sections.SEARCH_HINT
+                    and not hint.isVisible())
+
+        def open_bar():
+            return next((b for b in win.quick_run_bars.values()
+                         if b.isVisible()), None)
+
+        def back(how):
+            settle()
+            if open_bar() is not None or not win.search_row.isVisible():
+                PROBLEMS.append(f"{layout}: after {how} the search row did not "
+                                "come back")
+
+        if not offered():
+            PROBLEMS.append(f"{layout}: a group with a folder offered no Quick Run")
+        tops = {}
+        for group in ("G", "H"):
+            win.show_group(group)
+            settle()
+            tops[group] = win.group_tabs.mapTo(win, win.group_tabs.rect().topLeft()).y()
+        if tops["G"] != tops["H"] or hint.height() < 24:
+            PROBLEMS.append(f"{layout}: the list moves with the Ctrl+K button "
+                            f"{tops}, button {hint.height()} px")
+        for group in ("H", "", None):
+            win.show_group(group)
+            box.setFocus()
+            settle()
+            ctrl_k(win)
+            if not plain() or open_bar() is not None:
+                PROBLEMS.append(f"{layout}: Quick Run was offered on {group!r}")
+        win.show_group("G")
+        box.setFocus()
+        box.setText("alp")
+        settle()
+        ctrl_k(win)
+        bar = open_bar()
+        if bar is None:
+            PROBLEMS.append(f"{layout}: Ctrl+K opened no bar")
+            _close_window(app, win)
+            continue
+        row = next(c for c in win.card_lists["G"].section("scripts").cards)
+        if (bar.entry.text() != "alp" or win.search_row.isVisible()
+                or box.text() or row.isHidden()):
+            PROBLEMS.append(f"{layout}: the bar holds {bar.entry.text()!r}, search "
+                            f"row shown {win.search_row.isVisible()}")
+
+        def suggested():
+            return [bar.suggestions.item(i).text()
+                    for i in range(bar.suggestions.count())]
+
+        if not _pump_until(app, lambda: "alpha_tool.py" in suggested()):
+            PROBLEMS.append(f"{layout}: the typed text suggested {suggested()}")
+        ctrl_k(win)
+        if bar.entry.selectedText() != "alp":
+            PROBLEMS.append(f"{layout}: Ctrl+K again did not select the text")
+        QTest.keyClick(bar.entry, Qt.Key.Key_Escape)
+        QTest.keyClick(bar.entry, Qt.Key.Key_Escape)
+        back("Esc twice")
+        if QApplication.focusWidget() is not box:
+            PROBLEMS.append(f"{layout}: Esc left the focus off the search box")
+        _click_like_a_person(app, win, hint, where=f"{layout} Ctrl+K hint")
+        if open_bar() is None:
+            PROBLEMS.append(f"{layout}: the Ctrl+K button opened no bar")
+        win.show_group("H")
+        back("a group change")
+        win.show_group("G")
+        win.open_quick_run()
+        win.reload()
+        back("a reload")
+        win.open_quick_run()
+        win.go_to("search")
+        back("the rail's Search")
+        _close_window(app, win)
+
+        win = make(enabled=False)
+        box, hint = win.search_box, win.quick_run_button
+        box.setFocus()
+        ctrl_k(win)
+        if not plain() or win.quick_run_bars or not win.search_row.isVisible():
+            PROBLEMS.append(f"{layout}: Quick Run was offered with the option off")
+        _close_window(app, win)
+    if len(PROBLEMS) == before:
+        print("  [ok] quick run from the search box: offered only with a folder "
+              "and the option on, Ctrl+K carries the text, Esc, a group change, "
+              "a reload and the rail bring the search back")
 
 
 def check_long_text_fits(app):
@@ -6013,9 +6297,9 @@ def check_review_fixes(app):
 
 def check_focus_starts_in_search(app):
     """The window opens with focus in the search box, and a click leaves no
-    button holding focus -- the stylesheet draws focus, so "+ Pipeline"
-    (first in the chain) looked pressed on every launch, and a clicked Run
-    kept a ring. Tab still reaches the buttons."""
+    button holding focus -- the stylesheet draws focus, so the first button
+    in the chain looked pressed on every launch, and a clicked Run kept a
+    ring. Tab still reaches the buttons."""
     import tempfile
 
     from PySide6.QtCore import Qt
@@ -6045,7 +6329,8 @@ def check_focus_starts_in_search(app):
         if QApplication.focusWidget() is card.run_button:
             PROBLEMS.append("clicking Run left it holding focus (drawn as a ring)")
         if not card.focusPolicy() & Qt.FocusPolicy.TabFocus \
-                or not win.add_pipeline_button.focusPolicy() & Qt.FocusPolicy.TabFocus:
+                or not win.add_script_button.focusPolicy() & Qt.FocusPolicy.TabFocus \
+                or not win.add_more_button.focusPolicy() & Qt.FocusPolicy.TabFocus:
             PROBLEMS.append("Tab no longer reaches the rows and header buttons")
     finally:
         win.close()
@@ -7041,8 +7326,7 @@ def check_maximised_layout(app):
         win.popup = lambda menu, _pos: menus.append(menu)
         win.group_picker.click()
         entries = [a.text() for a in menus[-1].actions() if a.text()] if menus else []
-        if entries[:1] != ["G"] or detail.NEW_GROUP not in entries \
-                or "All" not in entries:
+        if entries[:2] != ["All", "G"] or detail.NEW_GROUP not in entries:
             PROBLEMS.append(f"the group picker offers {entries}")
         win.go_to("search")
         app.processEvents()
@@ -8594,6 +8878,8 @@ def main() -> int:
     check_output_panel(app)
     check_file_drop(app)
     check_badges_banner_previews(app)
+    check_header_and_pills(app)
+    check_quick_run_from_search(app)
     check_outside_warning(app)
     check_long_text_fits(app)
     check_ticks_are_drawn(app)
