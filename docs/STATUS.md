@@ -1,6 +1,6 @@
 # RYOS: project status
 
-Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-24 14:00 (UTC+7).
+Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-24 14:25 (UTC+7).
 
 ## Roles
 
@@ -24,14 +24,14 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | Release | What | Plan |
 |---|---|---|
 | **2.3.1** (✅ published 2026-10-14) | #26, #27, #29, #30, #31 fixes; behaviour map; publisher details; expose a group; Suggest a feature; release test phase | `docs/archive/release-2.3.1.md` |
-| **2.4** (in progress, 35 of 50 steps done, closed or dropped) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** run output kept, CLI runs in the window, more pipeline logic · MCP removed (step 50) · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
+| **2.4** (in progress, 36 of 50 steps done, closed or dropped) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** run output kept, CLI runs in the window, more pipeline logic · MCP removed (step 50) · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
 
 ## Where we are (2026-12-24)
 
 - **Releases:** v2.3.1 is the latest (2026-10-14). v2.4.0-rc1 is a pre-release (2026-10-21, `6b9d12e`), the first signed one; Vũ's checklist on it is all ticked.
 - **`main`:** CI green on `166cb4c`; nightly frozen builds green (last 12-23).
-- **`develop`:** 2.4 work now sits on a local `develop` branch, 23 commits ahead of `main`, not pushed, no CI run; `.claude/devflow.md` still says commits go straight to `main`.
-- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13) is in progress; next after it is **50** (remove MCP), then **19** (stats).
+- **`develop`:** 2.4 work now sits on a local `develop` branch, 28 commits ahead of `main`, not pushed, no CI run; `.claude/devflow.md` still says commits go straight to `main`.
+- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13, `6492402`) landed 12-24: Select All with a search ticks only the rows shown. Next is **50** (remove MCP), then **19** (stats).
 - **2.4 up to 12-23:** 30 of 49 steps were done or closed. Landed since 12-15: **18** time left (`d518218`; the retrying-step state not seen) and **45** UI U1, Fusion and 6 px corners (`12755d7`). **33** (the plan as a graph) is still in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
 - **UI refresh:** U2 landed in `57ed4b7` (PR #37, 12-11); U1 and U3–U6 are 2.4 steps 45–49 (45 done), brief `docs/plans/release-2.4.0-ui-brief.md` (was `ui-refresh.md`). R6–R12 approved as drafted (12-15).
 - **Known gaps:** self-update has not yet run rc → rc against real GitHub (step 29); `session_smoke` and `swap` treat a path's 8.3 short and long forms as different; the maximised-layout hang (#33, #35) closed as CNR, with logging in place if it returns.
@@ -40,10 +40,9 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 
 | Steps | What | State |
 |---|---|---|
-| 1–18, 31, 32, 34, 35, 37–43, 45–49 | Fixes, part A self-update, rc1, harness, backlog, frozen CI, failure patterns, time left, UI refresh | ✅ (hashes in the plan's Status table) |
+| 1–18, 31, 32, 34, 35, 37–49 | Fixes, part A self-update, rc1, harness, backlog, frozen CI, failure patterns, time left, UI refresh | ✅ (hashes in the plan's Status table) |
 | 33 | The plan as a graph | in progress |
-| 44 | Fix SM-13 | in progress |
-| 50 | Remove MCP, `RYOS-windows-ai.zip` and `RYOS-agent.zip` | — (next, after 44) |
+| 50 | Remove MCP, `RYOS-windows-ai.zip` and `RYOS-agent.zip` | — (next) |
 | 19, 20, 22–24, 36 | B and C; type checks alongside | — (after 50) |
 | 21 | Agents read history | dropped with MCP |
 | 25–28 | D: secrets, then triggers | — |
@@ -51,14 +50,16 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 
 ## Vũ to do
 
+- [ ] Step 44 left a check for you: Select All with a search on a real window.
 - [ ] Step 45 left checks for you: hover, focus, the dialogs and a real window under Fusion.
 - [ ] **Back up the release key** in a second place, and put its passphrase in a password manager (left over from step 7).
 - [ ] Step 31 left checks for you: approve the `ask`/`deny` lists as committed in `96405b6`; confirm a fresh session runs one command from each skill without a prompt; confirm auto-memory still works now that `C:\Users\Admin\.claude` is out of `additionalDirectories`. (The `gh release create` ask is seen at the next candidate.)
 
 ## Found by the behaviour map
 
-- **SM-13:** with a search active, Select All ticks the hidden rows and Run/Delete selected act on them → found at step 15 (`2d9175e`), step 44.
-- Fixed: OP-15 (`685d5aa`), GR-33 (`2e9867c`), SM-16 (`2a9c973`), TW-13 (`f14a33f`).
+- **Open, in no plan yet (from step 44, 12-24):** rows in a collapsed section are still ticked, counted and acted on by select mode, though SM-05 had said "on screen".
+- **Open, minor (from step 44):** the tutorial's "Select All ticks all that the search shows" reads oddly with no search.
+- Fixed: OP-15 (`685d5aa`), GR-33 (`2e9867c`), SM-16 (`2a9c973`), TW-13 (`f14a33f`), SM-13 (`6492402`).
 
 ## Open GitHub issues (checked 2026-12-23 22:16; nothing new since 11-05)
 
