@@ -141,12 +141,6 @@ INTERPRETER_CHOICES = ("cmd /c", POWERSHELL_RUN, "pwsh -File", "python",
 INTERPRETER_HINT = "Leave blank for auto-detection, or pick a preset"
 TEMP_PARAM_LABEL = "Ask for a temporary parameter on each run (not saved)"
 LAUNCHER_LABEL = "Launcher — opens an app/project; don't keep in Running"
-#: Shared by the script dialog and the pipeline editor.
-AGENT_LABEL = "Available to agents — an AI agent connected to RYOS may run it"
-AGENT_HELP = ("An AI agent connected through RYOS's MCP server may run this, with "
-              "its own parameters or a saved preset, and read its output. Off "
-              "unless you turn it on; turn it on only for what you would let the "
-              "agent run unasked.")
 ENV_HINT = "One KEY=value per line; blank to inherit only the system environment"
 DELETE_PROMPT = ("Delete", "Delete this script?")
 FAIL_ON_TITLE = "Failure patterns"
@@ -167,7 +161,7 @@ def _counted(number: int, what: str) -> str:
     return f"{number} {what}{'' if number == 1 else 's'}"
 
 
-def _advanced_parts(form: "ScriptForm", agents_offered: bool) -> list[str]:
+def _advanced_parts(form: "ScriptForm") -> list[str]:
     variables = len(parse_env_text(form.env_text))
     patterns = len(patterns_from_text(form.fail_on_text))
     named = (
@@ -175,20 +169,19 @@ def _advanced_parts(form: "ScriptForm", agents_offered: bool) -> list[str]:
         (form.work_dir.strip(), "working folder"),
         (variables, _counted(variables, "environment variable")),
         (form.detached, "launcher"),
-        (form.agent_exposed and agents_offered, "available to agents"),
         (patterns, _counted(patterns, "failure pattern")),
         (form.fail_on_common, "common failure patterns"),
     )
     return [name for is_set, name in named if is_set]
 
 
-def advanced_summary(form: "ScriptForm", *, agents_offered: bool = True) -> str:
-    text = " · ".join(_advanced_parts(form, agents_offered))
+def advanced_summary(form: "ScriptForm") -> str:
+    text = " · ".join(_advanced_parts(form))
     return text[0].upper() + text[1:] if text else ADVANCED_NOTHING
 
 
-def opens_advanced(form: "ScriptForm", *, agents_offered: bool = True) -> bool:
-    return bool(_advanced_parts(form, agents_offered))
+def opens_advanced(form: "ScriptForm") -> bool:
+    return bool(_advanced_parts(form))
 
 
 def advanced_header(is_open: bool) -> str:
@@ -274,7 +267,6 @@ class ScriptForm:
     work_dir: str = ""
     env_text: str = ""
     presets: list = field(default_factory=list)     # [(label, params)]
-    agent_exposed: bool = False
     fail_on_text: str = ""
     fail_on_common: bool = False
 
@@ -294,7 +286,6 @@ def load_form(db, script_id: "int | None", default_group: str = "") -> ScriptFor
         temp_param=bool(temp_param), detached=bool(db.is_detached(script_id)),
         work_dir=work_dir or "", env_text=format_env_text(env_vars),
         presets=[(label, p) for _pid, label, p in db.list_param_presets(script_id)],
-        agent_exposed=db.is_agent_exposed("script", script_id),
         fail_on_text=text_from_patterns(patterns), fail_on_common=use_common)
 
 
@@ -316,7 +307,6 @@ def save_form(db, script_id: "int | None", form: ScriptForm) -> int:
         script_id = db.add(*args, env_vars=env_vars or None,
                            work_dir=form.work_dir.strip())
     db.replace_param_presets(script_id, [(label, p) for label, p in form.presets])
-    db.set_agent_exposed("script", script_id, form.agent_exposed)
     db.set_failure_rules(script_id, patterns_from_text(form.fail_on_text),
                          form.fail_on_common)
     return script_id

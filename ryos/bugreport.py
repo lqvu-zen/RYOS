@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from urllib.parse import urlencode
 
-from . import buildinfo
-
 NEW_ISSUE = "https://github.com/lqvu-zen/RYOS/issues/new"
 
 MENU_LABEL = "Report a bug…"
@@ -47,19 +45,14 @@ def open_failed(path: str) -> str:
     return f"Couldn't open the log folder: {path}"
 
 
-def log_lines(log_dir: str, *, which: str, window: bool, cli: bool,
-              mcp: bool) -> list[str]:
-    """The log folder, then one line per log this download writes and who
-    writes it. The flags say what the caller wants listed; the download
-    decides what exists at all: RYOS Agent has no window, and a Windows build
-    without AI agents has no MCP server."""
+def log_lines(log_dir: str, *, window: bool, cli: bool) -> list[str]:
+    """The log folder, then one line per log the caller wants listed and who
+    writes it."""
     rows = []
-    if window and which != buildinfo.AGENT:
+    if window:
         rows.append(("ryos.log", "the window"))
     if cli:
         rows.append(("ryos-cli.log", "the command line"))
-    if mcp and buildinfo.agents_offered(which):
-        rows.append(("ryos-mcp.log", "AI agents (ryos-cli mcp)"))
     width = max((len(name) for name, _ in rows), default=0)
     return [f"Logs: {log_dir}",
             *[f"  {name.ljust(width)}  {who}" for name, who in rows]]

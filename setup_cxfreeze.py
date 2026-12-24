@@ -1,13 +1,11 @@
 """cx_Freeze build configuration for RYOS.
 
 Usage (via build_cxfreeze.bat):
-    uv run --python 3.14 --extra mcp --with cx_Freeze python setup_cxfreeze.py build_exe
+    uv run --python 3.14 --with cx_Freeze python setup_cxfreeze.py build_exe
 
 RYOS_VARIANT picks the download (ryos/buildinfo.py):
-    windows     (default) RYOS.exe + ryos-cli.exe, no MCP   -> dist/cxfreeze/
-    windows-ai  RYOS.exe + ryos-cli.exe with MCP          -> dist/cxfreeze-ai/
-    agent       ryos-cli.exe alone with MCP, no Qt        -> dist/cxfreeze-agent/
-build_release.py builds them all.
+    windows     (default) RYOS.exe + ryos-cli.exe         -> dist/cxfreeze/
+build_release.py builds it and the source zip.
 """
 import os
 import shutil
@@ -34,16 +32,6 @@ BUILD_INFO = Path("ryos/_build_info.py")
 # Read from HEAD, never from a file: a stale file would name the wrong commit.
 COMMIT = buildinfo.git_commit(Path(__file__).resolve().parent)
 print(f"building {VARIANT} at {COMMIT or 'no commit'}")
-
-# windows-ai and agent carry the MCP server (`ryos-cli mcp`), so the SDK must
-# be in the build environment: without it cx_Freeze would quietly build an
-# exe whose `mcp` says the SDK is missing. The extra installs it.
-if buildinfo.bundles_mcp(VARIANT):
-    try:
-        import mcp  # noqa: F401
-    except ImportError:
-        sys.exit("The build needs the MCP SDK: run it as\n"
-                 "  uv run --python 3.14 --extra mcp --with cx_Freeze python setup_cxfreeze.py build_exe")
 
 #: The Qt plugin folders RYOS loads: the platform (windows, offscreen), the
 #: widget style, image formats and the SVG icon engine for its icons, and
@@ -115,7 +103,7 @@ EXECUTABLES = [
         icon="icon.ico",
         copyright=buildinfo.COPYRIGHT,
     ),
-    # The command line (ryos list / run / pipeline / mcp): the console base,
+    # The command line (ryos list / run / pipeline): the console base,
     # so it has a stdout -- RYOS.exe's GUI base has none.
     Executable(
         script="_packed_cli.py",
@@ -125,24 +113,6 @@ EXECUTABLES = [
         copyright=buildinfo.COPYRIGHT,
     ),
 ]
-
-if not buildinfo.bundles_mcp(VARIANT):
-    # The Windows build without AI agents: the SDK stays out even when the
-    # build environment has it (the same command builds every variant).
-    # ryos.mcpserver imports it only when serving, so leaving the package out
-    # leaves out everything it would bring (pydantic, cryptography, ...).
-    build_options["excludes"] = [*build_options["excludes"], "mcp", "mcp_types"]
-
-if VARIANT == buildinfo.AGENT:
-    # RYOS Agent (RYOS_VARIANT=agent): the command line and the MCP server,
-    # no window -- so no Qt. ryos.qtui and PySide6 are left out, which is
-    # most of the full build's size; so are the window's icons and themes.
-    build_options.update({
-        "bin_excludes": [],
-        "include_files": [("icon.ico", "icon.ico")],
-        "excludes": [*build_options["excludes"], "ryos.qtui", "PySide6", "shiboken6"],
-    })
-    EXECUTABLES = [e for e in EXECUTABLES if e.target_name == "ryos-cli.exe"]
 
 BUILD_INFO.write_text(buildinfo.build_info_source(
     VARIANT, COMMIT, buildinfo.RELEASE_PUBLIC_KEY), encoding="utf-8")

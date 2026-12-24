@@ -30,9 +30,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPushButton, QScrollArea, QStyle,
                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from .. import buildinfo, screens, scriptform
+from .. import screens, scriptform
 from . import placement
-from .widgets import ElidedLabel, button_row, set_tooltip
+from .widgets import ElidedLabel, button_row
 
 BODY_WIDTH = 430
 CHIPS_MAX_HEIGHT = 90
@@ -214,11 +214,7 @@ class ScriptDialog(QDialog):
         self._add_hint(more, scriptform.ENV_HINT)
 
         self.launcher = QCheckBox(scriptform.LAUNCHER_LABEL)
-        self.agent = QCheckBox(scriptform.AGENT_LABEL)
-        set_tooltip(self.agent, scriptform.AGENT_HELP)
         more.addRow(self.launcher)
-        more.addRow(self.agent)
-        self.agent.setVisible(buildinfo.agents_offered())
 
         self.t_fail_on = QPlainTextEdit()
         self.t_fail_on.setObjectName("envEdit")
@@ -257,7 +253,7 @@ class ScriptDialog(QDialog):
                  self.e_params, add_button, self.presets, *chip_buttons,
                  self.e_group, self.temp_param, self.advanced_button,
                  self.e_interp, self.e_workdir, workdir_browse, self.t_env,
-                 self.launcher, self.agent, self.t_fail_on, self.fail_on_common,
+                 self.launcher, self.t_fail_on, self.fail_on_common,
                  self.delete_button,
                  buttons.button(QDialogButtonBox.StandardButton.Save),
                  buttons.button(QDialogButtonBox.StandardButton.Cancel)]
@@ -317,8 +313,7 @@ class ScriptDialog(QDialog):
         if not is_open and focused is not None and self.advanced.isAncestorOf(focused):
             self.advanced_button.setFocus()
         self.advanced.setVisible(is_open)
-        summary = "" if is_open else scriptform.advanced_summary(
-            self.form(), agents_offered=buildinfo.agents_offered())
+        summary = "" if is_open else scriptform.advanced_summary(self.form())
         self.advanced_button.setText(scriptform.advanced_header(is_open))
         self.advanced_button.setAccessibleName(
             "Advanced, open" if is_open else "Advanced, closed")
@@ -379,7 +374,6 @@ class ScriptDialog(QDialog):
         self.e_interp.setCurrentText(form.interpreter)
         self.temp_param.setChecked(form.temp_param)
         self.launcher.setChecked(form.detached)
-        self.agent.setChecked(form.agent_exposed)
         self.e_workdir.setText(form.work_dir)
         self.t_env.setPlainText(form.env_text)
         self.t_fail_on.setPlainText(form.fail_on_text)
@@ -389,8 +383,7 @@ class ScriptDialog(QDialog):
         # Setting the group last converts the path into its relative form.
         self.e_group.setCurrentText(form.group)
         self.refresh_path_inputs()
-        self.set_advanced(scriptform.opens_advanced(
-            form, agents_offered=buildinfo.agents_offered()))
+        self.set_advanced(scriptform.opens_advanced(form))
 
     # -- the path row --------------------------------------------------------------
     def current_path(self) -> str:
@@ -514,7 +507,6 @@ class ScriptDialog(QDialog):
             temp_param=self.temp_param.isChecked(),
             detached=self.launcher.isChecked(), work_dir=self.e_workdir.text(),
             env_text=self.t_env.toPlainText(), presets=list(self._presets),
-            agent_exposed=self.agent.isChecked(),
             fail_on_text=self.t_fail_on.toPlainText(),
             fail_on_common=self.fail_on_common.isChecked())
 

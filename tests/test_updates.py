@@ -272,10 +272,8 @@ class TestFindingTheRelease(_Base):
 
     def test_each_download_picks_its_own_zip_and_portable_none(self):
         release = self.fetch()
-        for which, name in ((buildinfo.WINDOWS, "RYOS-windows.zip"),
-                            (buildinfo.WINDOWS_AI, "RYOS-windows-ai.zip"),
-                            (buildinfo.AGENT, "RYOS-agent.zip")):
-            self.assertEqual(updates.pick_asset(release, which).name, name)
+        self.assertEqual(updates.pick_asset(release, buildinfo.WINDOWS).name,
+                         "RYOS-windows.zip")
         self.assertIsNone(updates.pick_asset(release, buildinfo.PORTABLE))
         self.assertIsNone(updates.asset_name(buildinfo.PORTABLE))
 
@@ -307,9 +305,9 @@ class TestTestSource(_Base):
     """Only release_check's test build (TEST_UPDATES) reads releases from
     RYOS_TEST_RELEASES_API, and only from 127.0.0.1 (UP-30)."""
 
-    marked = SimpleNamespace(VARIANT="agent", RELEASE_KEY=TEST_PUBLIC.hex(),
+    marked = SimpleNamespace(VARIANT="windows", RELEASE_KEY=TEST_PUBLIC.hex(),
                              TEST_UPDATES=True)
-    unmarked = SimpleNamespace(VARIANT="agent", RELEASE_KEY=TEST_PUBLIC.hex())
+    unmarked = SimpleNamespace(VARIANT="windows", RELEASE_KEY=TEST_PUBLIC.hex())
 
     def build(self, fake, env):
         return mock.patch.dict(sys.modules, {"ryos._build_info": fake}), \
@@ -361,7 +359,7 @@ class TestTestSource(_Base):
 
 
 class TestReleaseCandidates(_Base):
-    ALL = (buildinfo.WINDOWS, buildinfo.WINDOWS_AI, buildinfo.AGENT)
+    ALL = (buildinfo.WINDOWS,)
 
     def channel(self, *tags):
         releases = [self.publish(tag, prerelease="-rc" in tag) for tag in tags]
@@ -486,7 +484,7 @@ class TestReleaseCandidates(_Base):
 
 class TestDownloading(_Base):
     def test_each_download_gets_its_own_zip_verified(self):
-        for which in (buildinfo.WINDOWS, buildinfo.WINDOWS_AI, buildinfo.AGENT):
+        for which in (buildinfo.WINDOWS,):
             name = buildinfo.DOWNLOADS[which]
             self.server.requests.clear()
             outcome = self.download(which)
@@ -533,24 +531,24 @@ class TestDownloading(_Base):
         self.assertNotEqual(ranges[1], "bytes=0-")
 
     def test_a_cut_off_download_restarts_when_the_server_cannot_resume(self):
-        path = f"/dl/{self.tag}/RYOS-agent.zip"
+        path = f"/dl/{self.tag}/RYOS-windows.zip"
         self.server.cut_when[path] = lambda wanted: wanted is None
         self.server.ranges = False
-        outcome = self.download(buildinfo.AGENT)
+        outcome = self.download(buildinfo.WINDOWS)
         self.assertTrue(outcome.ok, outcome.message)
-        self.assertEqual(outcome.path.read_bytes(), _payload("RYOS-agent.zip"))
+        self.assertEqual(outcome.path.read_bytes(), _payload("RYOS-windows.zip"))
 
     def test_a_download_cut_off_every_time_carries_on_next_time(self):
-        path = f"/dl/{self.tag}/RYOS-windows-ai.zip"
-        three_quarters = len(_payload("RYOS-windows-ai.zip")) * 3 // 4
+        path = f"/dl/{self.tag}/RYOS-windows.zip"
+        three_quarters = len(_payload("RYOS-windows.zip")) * 3 // 4
         self.server.cut_when[path] = (
             lambda wanted: int((wanted or "bytes=0-")[6:-1]) < three_quarters)
-        outcome = self.download(buildinfo.WINDOWS_AI, attempts=2)
+        outcome = self.download(buildinfo.WINDOWS, attempts=2)
         self.assertFalse(outcome.ok)
         self.assertIn("cut off", outcome.message)
-        part = self.folder() / "RYOS-windows-ai.zip.part"
+        part = self.folder() / "RYOS-windows.zip.part"
         self.assertTrue(part.exists())
-        outcome = self.download(buildinfo.WINDOWS_AI)
+        outcome = self.download(buildinfo.WINDOWS)
         self.assertTrue(outcome.ok, outcome.message)
         self.assertFalse(part.exists())
         self.assertEqual([r for p, r in self.seen() if p == path][-1],
@@ -566,10 +564,10 @@ class TestDownloading(_Base):
         self.assertEqual(self.asset_requests(), [])
 
     def test_a_missing_asset_is_refused_with_words(self):
-        self.publish(self.tag, names=["RYOS-windows.zip"])
-        outcome = self.download(buildinfo.AGENT)
+        self.publish(self.tag, names=["RYOS-portable.zip"])
+        outcome = self.download(buildinfo.WINDOWS)
         self.assertFalse(outcome.ok)
-        self.assertIn("has no RYOS-agent.zip", outcome.message)
+        self.assertIn("has no RYOS-windows.zip", outcome.message)
         self.assertEqual(self.asset_requests(), [])
 
     def test_a_missing_sums_is_refused_with_words(self):
@@ -724,7 +722,7 @@ class TestWhenToDownload(unittest.TestCase):
         return updates.wants_download(result, current, allowed=allowed, which=which)
 
     def test_a_newer_release_of_a_windows_download_is_wanted(self):
-        for which in (buildinfo.WINDOWS, buildinfo.WINDOWS_AI, buildinfo.AGENT):
+        for which in (buildinfo.WINDOWS,):
             self.assertTrue(self.wants(self.release, which=which))
 
     def test_with_the_setting_off_nothing_is_wanted(self):

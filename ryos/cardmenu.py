@@ -38,7 +38,6 @@ PASTE = "paste"
 CLONE_GROUP = "clone_group"
 BASE_DIR = "base_dir"
 EXPORT_GROUP = "export_group"
-EXPOSE_GROUP = "expose_group"
 DELETE_GROUP = "delete_group"
 
 SCRIPT = "script"
@@ -182,20 +181,15 @@ def pipeline_menu(*, favorite: bool, color: str | None,
     ]
 
 
-def group_menu(copied: str | None = None, *, agents: bool = False) -> list[MenuItem]:
+def group_menu(copied: str | None = None) -> list[MenuItem]:
     """The group tab's menu. ``copied`` names what Copy holds, if anything:
-    Paste is there either way, greyed until something is copied. ``agents``
-    adds the entry that lets agents run the group's items -- only in a build
-    that offers agents."""
-    expose = ([MenuItem(EXPOSE_GROUP, "Make all in this group available to agents…",
-                        icon="agent")] if agents else [])
+    Paste is there either way, greyed until something is copied."""
     return [
         MenuItem(RENAME_GROUP, "Rename…", icon="edit"),
         MenuItem(PASTE, paste_label(copied), enabled=bool(copied), icon="import"),
         MenuItem(CLONE_GROUP, "Clone group", icon="copy"),
         MenuItem(BASE_DIR, "Base folder…", icon="folder"),
         MenuItem(EXPORT_GROUP, "Export group…", icon="export"),
-        *expose,
         SEPARATOR,
         MenuItem(DELETE_GROUP, "Delete group", danger=True, icon="trash"),
     ]
@@ -325,11 +319,7 @@ def repointed_paths(db, rec, group: str, exists=os.path.exists) -> tuple[str, st
 def _copy_script(db, script_id: int, group: str) -> int | None:
     """One script into ``group``, with everything that defines how it runs,
     its presets, star and highlight. Its own name in another group; "(copy)"
-    beside itself. Its path and folder follow the group's base folder.
-
-    "Available to agents" comes along only while the copy runs the same file
-    from the same folder: the grant was for that file, not whatever a base
-    folder re-points it to."""
+    beside itself. Its path and folder follow the group's base folder."""
     rec = db.get(script_id)
     if not rec:
         return None
@@ -343,8 +333,6 @@ def _copy_script(db, script_id: int, group: str) -> int | None:
     if presets:
         db.replace_param_presets(new_id, presets)
     db.set_failure_rules(new_id, *db.failure_rules(script_id))
-    if (path, work_dir) == (rec[2], rec[8] or "") and db.is_agent_exposed(SCRIPT, script_id):
-        db.set_agent_exposed(SCRIPT, new_id, True)
     source = next((r for r in db.list_all() if r[0] == script_id), None)
     if source is not None:
         if source[10]:
@@ -413,46 +401,13 @@ def copy_to_group(db, kind: str, item_id: int, group: str) -> int | None:
     new_pid = db.copy_pipeline_to_group(
         item_id, group, script_map,
         name if own_group != group else f"{name} (copy)")
-    # An agent-available pipeline whose steps now run other files is not what
-    # was granted: the copy starts unavailable.
-    if any(_runs(db, old) != _runs(db, new) for old, new in script_map.items()):
-        db.set_agent_exposed(PIPELINE, new_pid, False)
     return new_pid
 
 
-def _runs(db, script_id: int) -> tuple:
-    """The file a script runs and the folder it runs from."""
-    rec = db.get(script_id)
-    return (rec[2], rec[8] or "") if rec else ("", "")
-
-
-def withdraw_from_agents(db, script_id: int) -> list[str]:
-    """Stop letting agents run a script whose file just changed under it, and
-    every agent-available pipeline that runs it. The names withdrawn."""
-    names = []
-    if db.is_agent_exposed(SCRIPT, script_id):
-        db.set_agent_exposed(SCRIPT, script_id, False)
-        names.append(item_name(db, SCRIPT, script_id) or "")
-    for pid in sorted(db.agent_exposed_ids(PIPELINE)):
-        if any(step[1] == script_id for step in db.list_pipeline_steps(pid)):
-            db.set_agent_exposed(PIPELINE, pid, False)
-            names.append(item_name(db, PIPELINE, pid) or "")
-    return names
-
-
-def agents_withdrawn_note(names) -> str:
-    """Said after a copy or move that took something away from agents."""
-    if not names:
-        return ""
-    listed = ", ".join(f"“{n}”" for n in names)
-    return f" No longer available to agents, as it now runs another file: {listed}."
-
-
-def copied_status(kind: str, name: str, group: str, withdrawn=()) -> str:
+def copied_status(kind: str, name: str, group: str) -> str:
     """The status line after Copy to / Paste."""
     what = "pipeline" if kind == PIPELINE else "script"
-    return (f"Copied {what} “{name}” to “{group or 'Ungrouped'}”."
-            + agents_withdrawn_note(withdrawn))
+    return f"Copied {what} “{name}” to “{group or 'Ungrouped'}”."
 
 
 def item_name(db, kind: str, item_id: int) -> str | None:

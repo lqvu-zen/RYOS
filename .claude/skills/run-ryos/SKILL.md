@@ -39,7 +39,7 @@ win.set_output_expanded(True); win.quick_run_bars["Samples"].open()
 idle(win)                               # wait for running jobs to finish
 ```
 
-`--variant windows|windows-ai|agent|portable` makes the window behave as that download (`ryos/buildinfo.py`): `windows` hides "Available to agents" and the group's expose actions. The default is `portable` (from source).
+`--variant windows|portable` makes the window behave as that download (`ryos/buildinfo.py`). The default is `portable` (from source).
 
 ### Writing your own flow
 
@@ -50,7 +50,7 @@ import sys
 sys.path.insert(0, r"D:\Projects\RYOS\.claude\skills\run-ryos")
 import driver as d
 
-d.set_variant("windows-ai")            # before window(): which download to be
+d.set_variant("windows")            # before window(): which download to be
 d.load_samples()                       # or add your own with ryos.db.ScriptDB()
 win = d.window("dark", compact_mode=True)   # any settings key as an override
 win.run_dialog = lambda dlg: ...       # answer dialogs; ask_yes_no / ask_text / warn too

@@ -2,7 +2,7 @@
 capture screens as PNGs, without showing anything on any monitor.
 
     uv run python .claude/skills/run-ryos/driver.py [scenario ...] [--theme ID]
-        [--variant windows|windows-ai|agent|portable]
+        [--variant windows|portable]
 
 Scenarios: main, compact, output, quick-run, dialogs, themes, all (default:
 main). Screenshots land in .claude/skills/run-ryos/screenshots/.
@@ -66,8 +66,8 @@ def load_samples() -> None:
 
 
 def set_variant(which: str) -> None:
-    """Behave as that download (ryos/buildinfo.py) in this process: the
-    `windows` build hides "Available to agents". Call it before window()."""
+    """Behave as that download (ryos/buildinfo.py) in this process. Call it
+    before window()."""
     from ryos import buildinfo
     if which not in buildinfo.DOWNLOADS:
         raise ValueError(f"no download {which!r}: one of {sorted(buildinfo.DOWNLOADS)}")
@@ -257,7 +257,7 @@ def main() -> int:
     parser.add_argument("scenario", nargs="*", default=["main"],
                         help=f"{', '.join(SCENARIOS)}, or all")
     parser.add_argument("--theme", default="dark", help="theme id (default: dark)")
-    parser.add_argument("--variant", choices=("windows", "windows-ai", "agent", "portable"),
+    parser.add_argument("--variant", choices=("windows", "portable"),
                         help="behave as that download (default: from source, portable)")
     args = parser.parse_args()
     if args.variant:

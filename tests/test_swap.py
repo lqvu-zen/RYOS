@@ -27,8 +27,6 @@ OLD = {"RYOS.exe": b"old window", "ryos-cli.exe": b"old cli",
 NEW = {"RYOS.exe": b"new window!!", "ryos-cli.exe": b"new cli, longer",
        "lib/python.dll": b"new dll", "lib/ryos/a.pyc": b"new a",
        "lib/new_only.pyc": b"only in the new one"}
-AGENT_OLD = {"ryos-cli.exe": b"old agent", "lib/x.pyc": b"old x"}
-AGENT_NEW = {"ryos-cli.exe": b"new agent!", "lib/x.pyc": b"new x"}
 
 
 class _Crash(BaseException):
@@ -183,17 +181,6 @@ class TestApply(_Case):
         self.assertEqual(result.code, swap.DONE, result.message)
         self.assertEqual(self.whole(self.folders.previous), "old")
         self.assertEqual(swap.rollback_available(self.install), "1.0.0")
-
-
-class TestAgentVariant(_Case):
-    old, new, which = AGENT_OLD, AGENT_NEW, "agent"
-
-    def test_agent_variant_restarts_nothing(self):
-        result = self.update(restart=True)
-        self.assertEqual(result.code, swap.DONE, result.message)
-        self.assertFalse(result.restarted)
-        self.assertEqual(self.spawned, [])
-        self.assertEqual(self.whole(), "new")
 
 
 class TestRollBack(_Case):
@@ -405,12 +392,10 @@ class TestUnsafeZip(_Case):
         result = self.refused(["ryos-cli.exe", "lib/x"])
         self.assertIn("RYOS.exe", result.message)
 
-    def test_the_agent_zip_needs_only_the_cli(self):
-        write_zip(self.zip, AGENT_NEW)
-        self.assertEqual(swap.zip_manifest(self.zip, "agent"),
-                         {k: len(v) for k, v in AGENT_NEW.items()})
-        with self.assertRaises(swap.UnsafeZip):
-            swap.zip_manifest(self.zip, "portable")
+    def test_a_download_that_never_updates_itself_is_refused(self):
+        for which in ("portable", "windows-ai", "agent"):
+            with self.subTest(which=which), self.assertRaises(swap.UnsafeZip):
+                swap.zip_manifest(self.zip, which)
 
 
 class TestJournal(_Case):

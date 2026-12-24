@@ -10,7 +10,7 @@
 
 **Options → Select scripts or pipelines** adds a tick box to every script and pipeline; click a row to tick it. Tick the ones you want, then **Run selected** or **Delete selected**. **Select All** ticks all that the search shows; **Options → Cancel select** leaves the mode.
 
-![Select mode: a yellow bar saying "2 of 13 selected" with Select All, Run selected, Make available to agents, Make unavailable to agents and Delete selected, and tick boxes beside the pipelines and scripts, two pipelines ticked](images/12-select-mode.png)
+![Select mode: a yellow bar saying "2 of 13 selected" with Select All, Run selected and Delete selected, and tick boxes beside the pipelines and scripts, two pipelines ticked](images/12-select-mode.png)
 
 ## Dark, or your own colours
 
@@ -29,17 +29,16 @@
 
 ## If something goes wrong
 
-**Where the log is.** Choose **Help → Open log folder** and the folder opens. It is `%APPDATA%\RYOS\logs`. In a terminal, `ryos-cli version` prints the folder and each log this download writes.
+**Where the log is.** Choose **Help → Open log folder** and the folder opens. It is `%APPDATA%\RYOS\logs`. In a terminal, `ryos-cli version` prints the folder and each log RYOS writes.
 
-**What is in it.** Up to three files, each written by a different part of RYOS:
+**What is in it.** Up to two files, each written by a different part of RYOS:
 
 - `ryos.log` — the window
 - `ryos-cli.log` — the command line (`ryos-cli`)
-- `ryos-mcp.log` — AI agents (`ryos-cli mcp`), in downloads that have them
 
 **Turning it on, or up.** **Options… → Logging** has **Write a log file**, and the level of detail. If the log is off, turn it on and make the problem happen again.
 
 **Then report it.** **Help → Report a bug…** opens a new issue on GitHub and shows where the log is, with a button that opens its folder. Drag the file into the issue, but have a look first: it can contain your script paths and output.
 
 ---
-[← Settings and appearance](11-settings.md) · [Contents](README.md) · [Next: The command line and AI agents →](13-command-line-and-agents.md)
+[← Settings and appearance](11-settings.md) · [Contents](README.md) · [Next: The command line →](13-command-line.md)

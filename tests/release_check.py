@@ -2,47 +2,46 @@
 """The release gate: every download in dist/, checked the way a user would
 meet it, on throwaway data, with nothing opening on the first screen.
 
-    uv run --extra mcp --with cx_Freeze python build_release.py
-    uv run python tests/release_check.py [--dist DIR] [--fixtures DIR] [--ci]
+    uv run --python 3.14 --with cx_Freeze python build_release.py
+    uv run --python 3.14 python tests/release_check.py [--dist DIR] [--fixtures DIR] [--ci]
 
 One line per case, `[PASS] case`, `[FAIL] case: why` or `[SKIP] case: why`,
 then a total and RELEASE CHECK PASSED / FAILED (exit 1). Cases:
 
-* zips, build_commit -- the four zips and SHA256SUMS.txt; each frozen zip
-  trusts the release key and is no test build; each exe names the commit at
+* zips, build_commit -- the two zips and SHA256SUMS.txt; the frozen zip
+  trusts the release key, is no test build and holds no MCP SDK; its exe names the commit at
   HEAD (a clean tree) and the source's version;
 * signature -- SHA256SUMS.txt.sig, made by Vu with tools/sign_release.py, is
-  accepted by each frozen build's own `ryos-cli verify` for its own zip, and
+  accepted by the frozen build's own `ryos-cli verify` for its own zip, and
   refused when made with the test key or when SHA256SUMS.txt was changed;
-* launch_* -- tests/launch_smoke.py on each built download (launch_visible
+* launch_* -- tests/launch_smoke.py on the built download (launch_visible
   on a second screen, when there is one);
 * portable -- the source zip is exactly the tracked ryos/ at HEAD and the
   four portable files, byte for byte as git stores HEAD, and runs with uv:
   the command line and the window (run.bat);
-* cli_management -- add, edit, presets, expose, run, timeouts, ambiguous
-  names, a pipeline, history and remove, on RYOS Agent's ryos-cli.exe;
-* mcp_* -- the MCP server over plain JSON-RPC: list, run, poll, stop, the
-  refusals; and the build without agents refusing with 125;
+* cli_management -- add, edit, presets, run, timeouts, ambiguous names, a
+  pipeline, history and remove, on the built ryos-cli.exe;
+* mcp_removed -- `mcp` on both downloads exits 125 and says MCP was removed,
+  with nothing on stdout and no data made;
 * session_* -- tests/session_smoke.py in both layouts. It runs the window
   from source, which `portable` and `build_commit` prove is what the
   downloads hold: the frozen window is only started, never driven;
 * fixture_upgrade_<name> -- a database from each past release (tests/fixtures/db)
-  opened by the window and by RYOS Agent, with nothing lost;
-* mixed_agent_first, mixed_app_first -- the same data used by RYOS Agent and
-  the Windows builds, in both orders;
-* newer_database_refused -- data a newer RYOS reshaped is refused by every
-  download, and left byte for byte as it was;
-* self_update_<variant> -- a copy of each frozen download, marked as a test
+  opened by the window and by ryos-cli.exe, with nothing lost;
+* newer_database_refused -- data a newer RYOS reshaped is refused by both
+  downloads, and left byte for byte as it was;
+* self_update_windows -- a copy of the frozen download, marked as a test
   build that trusts the RFC 8032 test key (never the release key), updates
   itself from a release served on 127.0.0.1 and rolls back: an unsigned or
   wrongly signed release is refused, a helper killed mid-swap and a file
-  held open leave the old build whole, and after the swap ryos-cli, MCP and
-  the window answer from the same path with the data as it was;
+  held open leave the old build whole, and after the swap ryos-cli and the
+  window answer from the same path with the data, stored agent ticks
+  included, as it was;
 * self_update_newer_database -- update and roll back leave data a newer RYOS
   reshaped byte for byte, and the roll back warns;
 * self_update_portable -- the source refuses to update itself and keeps
   today's notice, and ignores the test source;
-* shipped_builds_ignore_the_test_source -- the builds in dist/ never read
+* shipped_builds_ignore_the_test_source -- the build in dist/ never reads
   RYOS_TEST_RELEASES_API;
 * real_folder_untouched -- the user's own %APPDATA%/RYOS and
   %LOCALAPPDATA%/RYOS/updates did not change.
@@ -59,7 +58,7 @@ every case passed (skips allowed) and HEAD and SHA256SUMS.txt did not move:
 the full HEAD, the SHA-256 of SHA256SUMS.txt and the counts.
 
 * --ci -- for the Frozen builds workflow, which never holds Vu's signature:
-  the signature case only checks that each frozen build's verify refuses
+  the signature case only checks that the frozen build's verify refuses
   SHA256SUMS.txt signed with the test key, then is skipped with its reason;
   a passing run ends CI CHECK PASSED and never writes the stamp, so a --ci
   run is never the release gate.
@@ -92,10 +91,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = ROOT / "tests"
-ZIPS = {"RYOS-windows.zip": "windows", "RYOS-windows-ai.zip": "windows-ai",
-        "RYOS-agent.zip": "agent", "RYOS-portable.zip": "portable"}
-MCP_TOOLS = ["get_run", "list_pipelines", "list_scripts", "run_pipeline", "run_script",
-             "stop_run"]
+ZIPS = {"RYOS-windows.zip": "windows", "RYOS-portable.zip": "portable"}
 TABLES = ("groups", "scripts", "pipelines", "pipeline_steps", "script_param_presets",
           "runs", "schedules")
 # The real environment, for the smokes this runs as subprocesses: each makes
@@ -108,7 +104,7 @@ UPDATE_TAG = "v99.0.0"
 MARKER = "release-check-update.txt"
 LOCKED = "icon.ico"
 DEAD_PROXY = "http://127.0.0.1:9"
-FROZEN = ("windows", "windows-ai", "agent")
+FROZEN = ("windows",)
 SIBLINGS = (".previous", ".incoming", ".incoming.part", ".outgoing")
 
 HELLO = "import sys\nprint('hello', *sys.argv[1:], flush=True)\n"
@@ -346,7 +342,7 @@ class Check:
         if dirty:
             problems.append(f"the tree has uncommitted changes ({len(dirty.splitlines())} "
                             "paths): commit before building")
-        for variant in ("windows", "windows-ai", "agent"):
+        for variant in FROZEN:
             said = self.run([str(self.exe(variant)), "--version"],
                             self.appdata("version")).stdout.strip()
             if f"RYOS {version} (" not in said or not said.endswith(f", {head})"):
@@ -357,7 +353,7 @@ class Check:
         sums = (self.dist / "SHA256SUMS.txt").read_bytes()
         version = launch_smoke._source_version()
         by_variant = {variant: name for name, variant in ZIPS.items()}
-        for variant in ("windows", "windows-ai", "agent"):
+        for variant in FROZEN:
             zip_path = self.dist / by_variant[variant]
             folder = self.root / f"planted-ci-{variant}"
             folder.mkdir()
@@ -388,14 +384,14 @@ class Check:
              "tools/sign_release.py after the build, before this check")
         by_variant = {variant: name for name, variant in ZIPS.items()}
         problems = []
-        for variant in ("windows", "windows-ai", "agent"):
+        for variant in FROZEN:
             zip_path = self.dist / by_variant[variant]
             got = self.cli(variant, self.appdata("verify"), "verify", str(zip_path))
             if got.returncode != 0:
                 problems.append(f"{variant} refused {zip_path.name} (exit {got.returncode}): "
                                 f"{(got.stdout + got.stderr)[-200:]!r}")
         need(not problems, "; ".join(problems))
-        zip_path = self.dist / by_variant["agent"]
+        zip_path = self.dist / by_variant["windows"]
         version = launch_smoke._source_version()
         planted = {
             "signed with the test key": (
@@ -412,10 +408,10 @@ class Check:
                 shutil.copy2(zip_path, folder / zip_path.name)
             (folder / "SHA256SUMS.txt").write_bytes(planted_sums)
             (folder / "SHA256SUMS.txt.sig").write_bytes(planted_sig)
-            got = self.cli("agent", self.appdata("planted"), "verify",
+            got = self.cli("windows", self.appdata("planted"), "verify",
                            str(folder / zip_path.name))
             need(got.returncode == 125,
-                 f"the agent build did not refuse a zip with SHA256SUMS.txt {what} "
+                 f"the windows build did not refuse a zip with SHA256SUMS.txt {what} "
                  f"(exit {got.returncode}): {(got.stdout + got.stderr)[-200:]!r}")
 
     def smoke(self, *args) -> None:
@@ -429,7 +425,7 @@ class Check:
         from smoke_screen import _monitor_work_areas
         if len(_monitor_work_areas()) < 2:
             raise Skipped("one monitor")
-        self.smoke("--exe", str(self.exe("windows-ai", "RYOS.exe")), "--visible")
+        self.smoke("--exe", str(self.exe("windows", "RYOS.exe")), "--visible")
 
     def portable(self) -> None:
         tracked = subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--",
@@ -462,7 +458,7 @@ class Check:
         f = self.scripts(a)
 
         def ryos(*args, code=0, has=""):
-            got = self.cli("agent", a, *args)
+            got = self.cli("windows", a, *args)
             need(got.returncode == code,
                  f"`ryos-cli {' '.join(args)}` gave exit {got.returncode}, not {code}: "
                  f"{got.stdout[-300:]!r} {got.stderr[-300:]!r}")
@@ -471,18 +467,18 @@ class Check:
                  f"{got.stdout[-300:]!r} {got.stderr[-300:]!r}")
             return got
 
-        def agents():
-            return {s["ref"]: s["agents"] for s in self.cli_json("agent", a, "list")["scripts"]}
+        def refs():
+            return {s["ref"] for s in self.cli_json("windows", a, "list")["scripts"]}
 
         def output(*args):
-            got = self.cli_json("agent", a, "run", *args)
+            got = self.cli_json("windows", a, "run", *args)
             need(got.get("status") == "ok", f"run {args}: {got}")
             return " ".join(got.get("output", []))
 
         ryos("add", str(f["hello"]), "--group", "Check", "--params=a b", "--yes")
-        need(agents() == {"Check/hello": False}, f"after add: {agents()}")
-        ryos("add", str(f["slow"]), "--group", "Check", "--expose", "--yes")
-        need(agents() == {"Check/hello": False, "Check/slow": True}, f"after add --expose: {agents()}")
+        need(refs() == {"Check/hello"}, f"after add: {refs()}")
+        ryos("add", str(f["slow"]), "--group", "Check", "--yes")
+        need(refs() == {"Check/hello", "Check/slow"}, f"after a second add: {refs()}")
         ryos("add", str(f["fail"]), "--group", "Check", "--yes")
         need("hello a b" in output("Check/hello"), "the added parameters were not passed")
         ryos("edit", "Check/hello", "--params=--x 1")
@@ -491,12 +487,6 @@ class Check:
         need("--fast" in output("Check/hello", "--preset", "fast"), "the preset's parameters")
         ryos("preset", "remove", "Check/hello", "fast")
         ryos("run", "Check/hello", "--preset", "fast", code=125)
-        ryos("expose", "Check/hello", "on", code=125, has="--yes")
-        need(agents()["Check/hello"] is False, "expose without --yes changed it")
-        ryos("expose", "Check/hello", "on", "--yes")
-        need(agents()["Check/hello"] is True, "expose on --yes did not")
-        ryos("expose", "--group", "Check", "off", "--yes")
-        need(not any(agents().values()), f"expose --group off left {agents()}")
         ryos("run", "Check/fail", code=3)
         ryos("run", "Check/slow", "--timeout", "2", code=124)
         ryos("add", str(f["secret"]), "--name", "hello", "--group", "Other", "--yes")
@@ -508,100 +498,28 @@ class Check:
         both = db.create_pipeline("Both", "Check")
         db.add_pipeline_step(both, hello)
         db.add_pipeline_step(both, hello)
-        got = self.cli_json("agent", a, "pipeline", "Check/Both")
+        got = self.cli_json("windows", a, "pipeline", "Check/Both")
         need(got.get("status") == "ok", f"pipeline Check/Both: {got}")
-        rows = [r for r in self.cli_json("agent", a, "history", "Check/hello")
+        rows = [r for r in self.cli_json("windows", a, "history", "Check/hello")
                 if r["by"] == "cli"]
         need(len(rows) >= 3, f"history Check/hello has {len(rows)} rows by cli")
         ryos("remove", "Check/hello", code=125, has="--yes")
-        need("Check/hello" in agents(), "remove without --yes removed it")
+        need("Check/hello" in refs(), "remove without --yes removed it")
         ryos("remove", "Check/hello", "--yes")
-        need("Check/hello" not in agents(), "remove --yes left it")
+        need("Check/hello" not in refs(), "remove --yes left it")
 
-    def _seed_mcp(self, variant: str, a: Path) -> None:
-        f = self.scripts(a)
-        for name, expose in (("hello", True), ("slow", True), ("secret", False)):
-            got = self.cli(variant, a, "add", str(f[name]), "--group", "MCP", "--yes",
-                           *(["--expose"] if expose else []))
-            need(got.returncode == 0, f"add {name}: {got.stderr[-300:]!r}")
-        got = self.cli(variant, a, "preset", "add", "MCP/hello", "fast", "--params=--fast")
-        need(got.returncode == 0, f"preset add: {got.stderr[-300:]!r}")
-        db = ScriptDB(a / "RYOS" / "scripts.db")
-        hello = next(r[0] for r in db.list_all() if r[1] == "hello")
-        both = db.create_pipeline("Both", "MCP")
-        db.add_pipeline_step(both, hello)
-        db.add_pipeline_step(both, hello)
-        got = self.cli(variant, a, "expose", "MCP/Both", "on", "--pipeline", "--yes")
-        need(got.returncode == 0, f"expose the pipeline: {got.stderr[-300:]!r}")
-
-    @staticmethod
-    def _until_done(client, run_id: int, budget: float = 120):
-        offset, lines = 0, []
-        deadline = time.time() + budget
-        while time.time() < deadline:
-            got, err = client.call("get_run", {"run_id": run_id, "offset": offset,
-                                               "wait_seconds": 30}, timeout=90)
-            need(not err and isinstance(got, dict), f"get_run {run_id}: {got!r}")
-            lines += got["lines"]
-            offset = got["next_offset"]
-            if got["done"]:
-                return got, lines
-        raise Failed(f"run {run_id} was not done within {budget:g}s")
-
-    def mcp(self, variant: str) -> None:
-        a = self.appdata(f"mcp-{variant}")
-        self._seed_mcp(variant, a)
-        version = launch_smoke._source_version()
-        client = launch_smoke.McpClient([str(self.exe(variant)), "mcp"], self.env(a))
-        exited = None
-        try:
-            info = client.initialize().get("result", {}).get("serverInfo", {})
-            need(info.get("name") == "RYOS" and info.get("version") == version,
-                 f"serverInfo {info}, not RYOS {version}")
-            need(client.tools() == MCP_TOOLS, f"tools {client.tools()}")
-            scripts, err = client.call("list_scripts")
-            refs = sorted(s["ref"] for s in scripts) if not err else scripts
-            need(refs == ["MCP/hello", "MCP/slow"], f"list_scripts {refs}")
-            pipes, err = client.call("list_pipelines")
-            need(not err and [p["ref"] for p in pipes] == ["MCP/Both"], f"list_pipelines {pipes}")
-            started, err = client.call("run_script", {"script": "MCP/hello"})
-            need(not err, f"run_script hello: {started}")
-            done, lines = self._until_done(client, started["run_id"])
-            need(done["status"] == "ok" and any("hello" in x for x in lines),
-                 f"hello ended {done['status']} with {lines[-5:]}")
-            started, err = client.call("run_script", {"script": "MCP/hello", "preset": "fast"})
-            need(not err, f"run_script hello fast: {started}")
-            done, lines = self._until_done(client, started["run_id"])
-            need(done["status"] == "ok" and any("--fast" in x for x in lines),
-                 f"hello with its preset ended {done['status']} with {lines[-5:]}")
-            refused, err = client.call("run_script", {"script": "MCP/secret"})
-            need(err and isinstance(refused, str) and refused.strip(),
-                 f"run_script secret was not refused readably: {refused!r}")
-            started, err = client.call("run_pipeline", {"pipeline": "MCP/Both"})
-            need(not err, f"run_pipeline Both: {started}")
-            done, _lines = self._until_done(client, started["run_id"])
-            need(done["status"] == "ok", f"the pipeline ended {done['status']}")
-            started, err = client.call("run_script", {"script": "MCP/slow"})
-            need(not err, f"run_script slow: {started}")
-            got, err = client.call("get_run", {"run_id": started["run_id"],
-                                               "wait_seconds": 10}, timeout=60)
-            need(not err and any("tick" in x for x in got.get("lines", [])),
-                 f"slow showed no ticks: {got!r}")
-            _stopped, err = client.call("stop_run", {"run_id": started["run_id"]})
-            need(not err, f"stop_run: {_stopped}")
-            done, _lines = self._until_done(client, started["run_id"], budget=60)
-            need(done["status"] == "stopped", f"slow ended {done['status']}, not stopped")
-        finally:
-            exited = client.close(timeout=15)
-        need(exited, "the server did not exit within 15 s of stdin closing")
-        rows = self.cli_json(variant, a, "history", "--limit", "100")
-        by_agent = {r["name"] for r in rows if r["by"] == "agent"}
-        need({"hello", "Both", "slow"} <= by_agent, f"history by agent names {by_agent}")
-
-    def mcp_windows(self) -> None:
-        a = self.appdata("mcp-windows")
-        got = self.cli("windows", a, "mcp")
-        need(got.returncode == 125, f"windows ryos-cli mcp gave exit {got.returncode}")
+    def mcp_removed(self) -> None:
+        problems = []
+        for variant in ("windows", "portable"):
+            a = self.appdata(f"mcp-{variant}")
+            got = self.cli(variant, a, "mcp", timeout=600)
+            if got.returncode != 125 or "MCP was removed" not in got.stderr or got.stdout:
+                problems.append(f"{variant} mcp gave exit {got.returncode}: "
+                                f"{got.stdout[-300:]!r} {got.stderr[-300:]!r}")
+            made = [p.name for p in (a / "RYOS").rglob("*") if p.is_file()]
+            if made:
+                problems.append(f"{variant} mcp made {made[:5]}")
+        need(not problems, "; ".join(problems))
 
     def session(self, layout: str) -> None:
         got = launch_smoke.run_bounded(
@@ -612,7 +530,7 @@ class Check:
 
     def fixture_upgrade(self, fixture: Path) -> None:
         names = None
-        for first in ("window", "agent"):
+        for first in ("window", "cli"):
             a = self.appdata(f"fixture-{fixture.stem}-{first}")
             db_path = a / "RYOS" / "scripts.db"
             shutil.copyfile(fixture, db_path)
@@ -620,10 +538,8 @@ class Check:
             with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as c:
                 names = sorted(r[0] for r in c.execute("SELECT name FROM scripts"))
             if first == "window":
-                self.window("windows-ai", a)
-                listing = self.cli_json("windows-ai", a, "list")
-            else:
-                listing = self.cli_json("agent", a, "list")
+                self.window("windows", a)
+            listing = self.cli_json("windows", a, "list")
             after = counts(db_path)
             need(after.pop("user_version") == SCHEMA_VERSION,
                  f"{first} first: the database is not at schema {SCHEMA_VERSION}")
@@ -632,10 +548,6 @@ class Check:
             need(after == before, f"{first} first: {before} became {after}")
             listed = sorted(s["name"] for s in listing["scripts"])
             need(listed == names, f"{first} first: lists {listed}, not {names}")
-
-    def _same(self, a: Path, variant: str, want: tuple, when: str) -> None:
-        got = self.state(variant, a)
-        need(got == want, f"{when}: {got} is not {want}")
 
     def state(self, variant: str, a: Path, exe: Path | None = None,
               extra_env: dict | None = None) -> tuple:
@@ -646,12 +558,11 @@ class Check:
         raw.pop("user_version")
         return (listing, [(h["id"], h["by"], h["status"]) for h in history], raw)
 
-    def _use(self, variant: str, a: Path, exe: Path | None = None, group: str = "Mix",
+    def _use(self, variant: str, a: Path, exe: Path | None = None, group: str = "Upd",
              extra_env: dict | None = None) -> None:
         f = self.scripts(a)
         for args in (("add", str(f["hello"]), "--group", group, "--yes"),
                      ("add", str(f["fail"]), "--group", group, "--yes"),
-                     ("expose", f"{group}/hello", "on", "--yes"),
                      ("preset", "add", f"{group}/hello", "fast", "--params=--fast"),
                      ("run", f"{group}/hello", "--preset", "fast")):
             got = self.cli(variant, a, *args, exe=exe, extra_env=extra_env)
@@ -661,38 +572,14 @@ class Check:
         both = db.create_pipeline("Both", group)
         db.add_pipeline_step(both, hello)
         db.add_pipeline_step(both, hello)
-        got = self.cli(variant, a, "expose", f"{group}/Both", "on", "--pipeline", "--yes",
-                       exe=exe, extra_env=extra_env)
-        need(got.returncode == 0, f"{variant} expose the pipeline: {got.stderr[-300:]!r}")
-
-    def mixed_agent_first(self) -> None:
-        a = self.appdata("mixed-agent")
-        self._use("agent", a)
-        want = self.state("agent", a)
-        need(want[2].get("exposed") == 2, f"not both exposed: {want[2]}")
-        self.window("windows", a)
-        self._same(a, "agent", want, "after the build without agents")
-        self.window("windows-ai", a)
-        self._same(a, "windows-ai", want, "after the build with agents")
-
-    def mixed_app_first(self) -> None:
-        a = self.appdata("mixed-app")
-        self.window("windows-ai", a)
-        self._use("windows-ai", a)
-        want = self.state("windows-ai", a)
-        self._same(a, "agent", want, "RYOS Agent after the window")
-        client = launch_smoke.McpClient([str(self.exe("agent")), "mcp"], self.env(a))
-        try:
-            client.initialize()
-            scripts, err = client.call("list_scripts")
-        finally:
-            client.close()
-        need(not err and [s["ref"] for s in scripts] == ["Mix/hello"],
-             f"RYOS Agent's MCP lists {scripts}")
+        with closing(sqlite3.connect(a / "RYOS" / "scripts.db")) as conn:
+            conn.execute("UPDATE scripts SET agent_exposed=1 WHERE id=?", (hello,))
+            conn.execute("UPDATE pipelines SET agent_exposed=1 WHERE id=?", (both,))
+            conn.commit()
 
     def newer_database_refused(self) -> None:
         a = self.appdata("newer")
-        got = self.cli("agent", a, "list")
+        got = self.cli("windows", a, "list")
         need(got.returncode == 0, "could not make the database")
         db_path = a / "RYOS" / "scripts.db"
         with closing(sqlite3.connect(db_path)) as conn:
@@ -705,17 +592,12 @@ class Check:
             if db_path.read_bytes() != before:
                 problems.append(f"{what} changed the file")
 
-        for variant in ("windows", "windows-ai", "agent", "portable"):
+        for variant in ("windows", "portable"):
             got = self.cli(variant, a, "list", timeout=600)
             if got.returncode != 125 or "newer RYOS" not in got.stderr:
                 problems.append(f"{variant} list gave exit {got.returncode}: {got.stderr[-200:]!r}")
             unchanged(f"{variant} list")
-        for variant in ("windows-ai", "agent"):
-            got = self.cli(variant, a, "mcp")
-            if got.returncode != 125:
-                problems.append(f"{variant} mcp gave exit {got.returncode}")
-            unchanged(f"{variant} mcp")
-        for variant in ("windows", "windows-ai"):
+        for variant in FROZEN:
             self.settle_settings(a)
             logs = a / "RYOS" / "logs"
             shutil.rmtree(logs, ignore_errors=True)
@@ -871,7 +753,6 @@ class Check:
         name = buildinfo.download_name(variant)
         staged = self.updates_root(a) / UPDATE_TAG.lstrip("v") / name
         log = a / "RYOS" / "logs" / "ryos-cli.log"
-        mcp = buildinfo.bundles_mcp(variant)
 
         def ryos(*args, code=0, has=()):
             got = self.cli(variant, a, *args, exe=icli, extra_env=extra, timeout=600)
@@ -896,29 +777,10 @@ class Check:
         def answers():
             ryos("--version", has=launch_smoke._source_version())
 
-        def mcp_lists(want_refs, run_one=False):
-            client = launch_smoke.McpClient([str(icli), "mcp"], self.env(a, **extra))
-            try:
-                info = client.initialize().get("result", {}).get("serverInfo", {})
-                need(info.get("name") == "RYOS", f"step {step}: serverInfo {info}")
-                need(client.tools() == MCP_TOOLS, f"step {step}: tools {client.tools()}")
-                scripts, err = client.call("list_scripts")
-                refs = sorted(s["ref"] for s in scripts) if not err else scripts
-                need(refs == want_refs, f"step {step}: list_scripts {refs}")
-                if run_one:
-                    started, err = client.call("run_script", {"script": "Upd/hello"})
-                    need(not err, f"step {step}: run_script Upd/hello: {started}")
-                    done, _lines = self._until_done(client, started["run_id"])
-                    need(done["status"] == "ok", f"step {step}: Upd/hello ended "
-                                                 f"{done['status']}")
-            finally:
-                exited = client.close(timeout=15)
-            need(exited, f"step {step}: the MCP server did not exit after stdin closed")
-
         step = 0
         self._use(variant, a, exe=icli, group="Upd", extra_env=extra)
         want = state()
-        need(want[2].get("exposed") == 2, f"step 0: not both exposed: {want[2]}")
+        need(want[2].get("exposed") == 2, f"step 0: not both ticked: {want[2]}")
         old_files = swap.tree_listing(install)
 
         step = 1
@@ -984,13 +846,9 @@ class Check:
              f"step 7: {log} does not say `apply-update done`")
         need(state() == want, f"step 7: {state()} is not {want}")
         ryos("run", "Upd/hello")
-        if mcp:
-            mcp_lists(["Upd/hello"], run_one=True)
-        else:
-            ryos("mcp", code=125)
-        if variant != "agent":
-            shutil.rmtree(a / "RYOS" / "logs", ignore_errors=True)
-            self.window(variant, a, exe=install / "RYOS.exe", extra_env=extra)
+        ryos("mcp", code=125, has="MCP was removed")
+        shutil.rmtree(a / "RYOS" / "logs", ignore_errors=True)
+        self.window(variant, a, exe=install / "RYOS.exe", extra_env=extra)
         after = state()
         need(len(after[1]) > len(want[1]), f"step 7: the runs were not recorded: {after[1]}")
 
@@ -1005,16 +863,14 @@ class Check:
              f"step 8: {self.siblings(install)} beside {install}")
         answers()
         need(state() == after, f"step 8: {state()} is not {after}")
-        if mcp:
-            mcp_lists(["Upd/hello"])
 
     def self_update_newer_database(self) -> None:
         a = self.appdata("update-newer")
-        install = self.install("agent", "newer")
+        install = self.install("windows", "newer")
         icli = install / "ryos-cli.exe"
         extra = self.updating_env()
         self.publish("signed")
-        self._use("agent", a, exe=icli, group="Upd", extra_env=extra)
+        self._use("windows", a, exe=icli, group="Upd", extra_env=extra)
         db_path = a / "RYOS" / "scripts.db"
         with closing(sqlite3.connect(db_path)) as conn:
             conn.execute("UPDATE meta SET value='99' WHERE key='compatible_from'")
@@ -1022,7 +878,7 @@ class Check:
         before = db_path.read_bytes()
 
         def ryos(*args):
-            return self.cli("agent", a, *args, exe=icli, extra_env=extra, timeout=600)
+            return self.cli("windows", a, *args, exe=icli, extra_env=extra, timeout=600)
 
         got = ryos("update", "--yes")
         need(got.returncode == 0, f"update gave exit {got.returncode}: {got.stderr[-400:]!r}")
@@ -1092,9 +948,7 @@ class Check:
             raise Skipped("version resources are read on Windows")
         problems = []
         for variant in FROZEN:
-            names = ("ryos-cli.exe",) if variant == buildinfo.AGENT else (
-                "RYOS.exe", "ryos-cli.exe")
-            for name in names:
+            for name in ("RYOS.exe", "ryos-cli.exe"):
                 path = self.exe(variant, name)
                 if not path.exists():
                     problems.append(f"{variant}: no {name}")
@@ -1149,7 +1003,7 @@ def version_strings(path: Path) -> dict | None:
 
 
 def counts(path: Path) -> dict:
-    """Rows per table and items an agent may run, read without upgrading."""
+    """Rows per table and stored agent ticks, read without upgrading."""
     with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as conn:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         found = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
@@ -1196,26 +1050,17 @@ def main() -> int:
     check.case("build_commit", check.build_commit)
     check.case("signature", check.signature)
     check.case("launch_windows", check.smoke, "--exe", str(check.exe("windows", "RYOS.exe")))
-    check.case("launch_windows_ai", check.smoke, "--exe",
-               str(check.exe("windows-ai", "RYOS.exe")))
-    check.case("launch_agent", check.smoke, "--cli-only", str(check.exe("agent")))
     check.case("publisher", check.publisher)
     check.case("launch_visible", check.launch_visible)
     check.case("portable", check.portable)
     check.case("cli_management", check.cli_management)
-    check.case("mcp_windows_ai", check.mcp, "windows-ai")
-    check.case("mcp_agent", check.mcp, "agent")
-    check.case("mcp_windows", check.mcp_windows)
+    check.case("mcp_removed", check.mcp_removed)
     check.case("session_normal", check.session, "normal")
     check.case("session_compact", check.session, "compact")
     for fixture in sorted(check.fixtures.glob("*.db")):
         check.case(f"fixture_upgrade_{fixture.stem}", check.fixture_upgrade, fixture)
-    check.case("mixed_agent_first", check.mixed_agent_first)
-    check.case("mixed_app_first", check.mixed_app_first)
     check.case("newer_database_refused", check.newer_database_refused)
     check.case("self_update_windows", check.self_update, "windows")
-    check.case("self_update_windows_ai", check.self_update, "windows-ai")
-    check.case("self_update_agent", check.self_update, "agent")
     check.case("self_update_newer_database", check.self_update_newer_database)
     check.case("self_update_portable", check.self_update_portable)
     check.case("shipped_builds_ignore_the_test_source",

@@ -64,9 +64,6 @@ Module-level constants:
 | `mark_run_status(script_id, status)` | — | Records `"ok"` / `"error"` after completion. |
 | `set_favorite_script(script_id, fav)` | — | |
 | `set_favorite_pipeline(pipeline_id, fav)` | — | |
-| `set_agent_exposed(kind, item_id, exposed)` | — | Lets agents run a script or pipeline (`kind` is `"script"` or `"pipeline"`) over MCP, or stops letting them. Off for every item until set (schema v9). Clone, Copy and Clone group keep it; export leaves it out, so an import never sets it. |
-| `is_agent_exposed(kind, item_id)` | `bool` | |
-| `agent_exposed_ids(kind)` | `set[int]` | Every script (or pipeline) agents may run. |
 | `set_script_color(script_id, color)` | — | Card-label highlight key (see `ui.theme.HIGHLIGHT_SEEDS`); `None` clears it. |
 | `set_pipeline_color(pipeline_id, color)` | — | As above, for a pipeline card. |
 
@@ -309,7 +306,7 @@ Constants: `INDEX_VERSION` (bump to invalidate on-disk caches), `SKIP_DIRS`
 Resolves the per-user data directory and creates it on import.
 
 - **Paths** (module constants): `DATA_DIR`, `DB_PATH`, `LOG_DIR`, `LOG_PATH`,
-  `CLI_LOG_PATH`, `MCP_LOG_PATH`, `QR_INDEX_DIR`. On Windows these live under `%APPDATA%\RYOS`; otherwise
+  `CLI_LOG_PATH`, `QR_INDEX_DIR`. On Windows these live under `%APPDATA%\RYOS`; otherwise
   `~/.local/share/RYOS`.
 - `_SETTINGS_DEFAULTS: dict` — every setting and its default (window geometry,
   output limits, Quick Run tuning, logging, theme, `max_parallel_jobs`, …).

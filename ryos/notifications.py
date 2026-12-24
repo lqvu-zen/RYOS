@@ -100,8 +100,7 @@ def banner_text(tag: str, current: str, download: str = "") -> str:
 def version_check_text(status: str, tag: str, url: str, current: str,
                        download: str, *, downloaded=None,
                        updates_itself: bool = False) -> str:
-    """What `ryos-cli version --check` says: RYOS Agent has no window for a
-    banner."""
+    """What `ryos-cli version --check` says: the command line has no banner."""
     if status == NEWER:
         out = f"RYOS {tag.lstrip('v')} is out (you have {current}). "
         if downloaded is not None:

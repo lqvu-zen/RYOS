@@ -4,7 +4,7 @@ The devflow skills and agents read this file for everything specific to this pro
 
 ## Project
 
-- **What it is:** RYOS ("Run Your Own Scripts") is a Windows desktop app that manages and runs a user's scripts and pipelines: cards grouped in tabs, a run history, schedules, a command line (`ryos-cli`) and an MCP server for AI agents. It ships as GitHub releases of four zips (`RYOS-windows`, `RYOS-windows-ai`, `RYOS-agent`, `RYOS-portable`) that update themselves from signed releases.
+- **What it is:** RYOS ("Run Your Own Scripts") is a Windows desktop app that manages and runs a user's scripts and pipelines: cards grouped in tabs, a run history, schedules, and a command line (`ryos-cli`). It ships as GitHub releases of two zips (`RYOS-windows`, `RYOS-portable`) that update themselves from signed releases.
 - **Repo:** lqvu-zen/RYOS (main branch: `main`)
 - **Maintainer:** Vũ (lqvu-zen), time zone UTC+7 (inferred, please check). They decide, name versions, sign releases, use each release candidate and run the manual checks.
 - **Languages and stack:** Python >= 3.10 (frozen builds use 3.14), PySide6 (Qt), SQLite, cx_Freeze, uv
@@ -19,7 +19,6 @@ The devflow skills and agents read this file for everything specific to this pro
 | UI | `ryos/qtui/*` |
 | Rules and data, no Qt | top-level `ryos/*.py` (see `docs/ARCHITECTURE.md`) |
 | Command line | `ryos/cli.py`, `ryos/manage.py`, `ryos/headless.py` |
-| MCP server | `ryos/mcpserver.py`, rules in `ryos/agenttools.py` |
 | Run engine | `ryos/runner.py`, `ryos/jobs.py`, `ryos/jobhost.py`, `ryos/job_controller.py` |
 | Updates | `ryos/updates.py`, `ryos/selfupdate.py`, `ryos/swap.py`, `ryos/signature.py`, `ryos/ed25519.py` |
 | Build variants | `ryos/buildinfo.py`, `setup_cxfreeze.py`, `build_release.py` |
@@ -38,7 +37,7 @@ The devflow skills and agents read this file for everything specific to this pro
 - **Widening an accessor row is a breaking change.** `db.get()` and `list_pipeline_steps()` are unpacked by name in the UI; slice to a fixed width at the call site (`rec[:7]`, `row[:8]`). `TestRowWidthsArePinned` pins the widths.
 - **Process handles live in `Job.processes`** (`step_token -> Popen`); `Stop` walks `job.active_processes()`. Don't use `Job.current_process` in anything pipeline-aware.
 - **Parameters parse with** `shlex.split(params, posix=not sys.platform.startswith("win"))`.
-- **Variant IDs and zip names are fixed** once released (`ryos/buildinfo.py`): each build's update notice names its own zip. The `windows` variant has no MCP server.
+- **Variant IDs and zip names are fixed** once released (`ryos/buildinfo.py`): each build's update notice names its own zip. `windows-ai` and `agent` were dropped with MCP in 2.4; their IDs are never reused.
 - **Don't touch the version.** `__version__` changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit made by the `release` skill, never per change, never `-dev`. The maintainer chooses the number.
 - **No code comments** in new or changed code (`CLAUDE.md`, Code Style). Names, structure and tests carry the intent; why-it-exists notes belong in `docs/` and the commit message. CI fails any new comment line under `ryos/`.
 - **Every escaped bug adds its check.** One line in `docs/BEHAVIOUR.md` § Escapes: "#NN (vX.Y.Z): should have been caught by <check>; added <test / map entry / release_check case>".
@@ -49,7 +48,7 @@ The devflow skills and agents read this file for everything specific to this pro
 Run from the repo root. All must pass before a change is reviewed.
 
 ```bash
-QT_QPA_PLATFORM=offscreen uv run --no-project --with pytest --with PySide6 --with "mcp>=2.3,<3" pytest -q
+QT_QPA_PLATFORM=offscreen uv run --no-project --with pytest --with PySide6 --with cryptography pytest -q
 uvx ruff check .
 uvx mypy
 QT_QPA_PLATFORM=offscreen uv run --no-project --with PySide6 python tests/qt_smoke.py
@@ -84,14 +83,14 @@ The implementer runs on the board's `implementer.escalate` model, Opus at medium
 
 - **Repo:** `lqvu-zen/RYOS`.
 - **Version files:** `ryos/__init__.py` (`__version__ = "X.Y.Z-rcN"`); `setup_cxfreeze.py` (`version=`, numbers only: `X.Y.Z`).
-- **Build:** `uv run --python 3.14 --extra mcp --with cx_Freeze python build_release.py`; it ends with `build_release done`.
+- **Build:** `uv run --python 3.14 --with cx_Freeze python build_release.py`; it ends with `build_release done`.
 - **Gate:** `uv run --python 3.14 python tests/release_check.py` on throwaway data; it ends with `RELEASE CHECK PASSED`.
 - **Stamp:** `dist/release_check.passed`, written by **Gate** and read by the guard. RYOS's own `.claude/hooks/guard.py` also runs and binds the stamp to `SHA256SUMS.txt.sig` as well (UP-35), until devflow's `release_stamp.binds` can name both files.
   - Format: a JSON object with `head` (the full SHA of HEAD), `sha256sums` (the SHA-256 hex of `dist/SHA256SUMS.txt`) and `passed` (the case count, above 0). Extra fields are allowed and ignored.
   - **Gate** writes it only when every case passes and neither HEAD nor the bound file changed during the run. It deletes any old stamp when a run starts, and **Build** deletes it too.
   - With a stamp configured the guard refuses `gh release create`, `upload`, a publishing `edit` and `gh api` writes to releases unless the stamp names the current HEAD and the bound file's current hash.
 - **Sign:** the maintainer runs `uv run --with cryptography python tools/sign_release.py sign <key file> --sums dist/SHA256SUMS.txt` after every build; Claude never signs, reads, or looks for the key. Every rebuild changes `SHA256SUMS.txt`, so it is signed again.
-- **Artifacts:** `dist/RYOS-windows.zip`, `dist/RYOS-windows-ai.zip`, `dist/RYOS-agent.zip`, `dist/RYOS-portable.zip`, `dist/SHA256SUMS.txt`, `dist/SHA256SUMS.txt.sig`.
+- **Artifacts:** `dist/RYOS-windows.zip`, `dist/RYOS-portable.zip`, `dist/SHA256SUMS.txt`, `dist/SHA256SUMS.txt.sig`.
 - **Notes:** every release's notes carry "Which download?" and "Check your download" (the hash matches `SHA256SUMS.txt`, and `ryos-cli verify <zip>`), and say what changed for someone using the app.
 - **After:** clear `dist/`; add a fixture under `tests/fixtures/db/` when the schema changed.
 
@@ -101,17 +100,15 @@ Update this table whenever the downloads change, together with `problems_in()` a
 
 | Artifact | Variant | Must contain | Must not contain |
 |---|---|---|---|
-| `RYOS-windows.zip` | `windows` | `RYOS.exe`, `ryos-cli.exe` | the `mcp` package (`lib/mcp/`) |
-| `RYOS-windows-ai.zip` | `windows-ai` | `RYOS.exe`, `ryos-cli.exe`, the `mcp` package (`lib/mcp/`) | — |
-| `RYOS-agent.zip` | `agent` | `ryos-cli.exe`, the `mcp` package (`lib/mcp/`) | `RYOS.exe`, `qtui`, Qt / PySide6 / shiboken6 |
+| `RYOS-windows.zip` | `windows` | `RYOS.exe`, `ryos-cli.exe` | the `mcp` package (`lib/mcp/`), `cryptography` (`lib/cryptography/`) |
 | `RYOS-portable.zip` | source | the tracked source, `ryos/__init__.py`, `run.bat`, `install_uv.bat` | `__pycache__`, `_build_info.py`, untracked files |
 | all frozen | | `lib/ryos/_build_info.pyc` carrying `RELEASE_PUBLIC_KEY` | `TEST_UPDATES` in `lib/ryos/_build_info.pyc` |
 | all | | | `scripts.db`, a settings file, `__pycache__` in the source |
 
-`SHA256SUMS.txt` lists exactly these four zips, and `SHA256SUMS.txt.sig` sits beside it. The lineup must also show:
+`SHA256SUMS.txt` lists exactly these two zips, and `SHA256SUMS.txt.sig` sits beside it. The lineup must also show:
 
-- **Both exes carry the publisher.** `RYOS.exe` and `ryos-cli.exe` (only the latter in the agent build) show company `Zenitus (Lê Quang Vũ)` and copyright `© 2026 Lê Quang Vũ (Zenitus)` in Properties -> Details (`(Get-Item <exe>).VersionInfo`); from `buildinfo.COMPANY`, `COPYRIGHT`.
-- **The signature checks with each build's own tool.** For `windows`, `windows-ai` and `agent`, `ryos-cli.exe verify <its zip>` from that build's folder, with `SHA256SUMS.txt` and `.sig` beside the zip, exits 0 and names the version being released.
+- **Both exes carry the publisher.** `RYOS.exe` and `ryos-cli.exe` show company `Zenitus (Lê Quang Vũ)` and copyright `© 2026 Lê Quang Vũ (Zenitus)` in Properties -> Details (`(Get-Item <exe>).VersionInfo`); from `buildinfo.COMPANY`, `COPYRIGHT`.
+- **The signature checks with the build's own tool.** For `windows`, `ryos-cli.exe verify <its zip>` from that build's folder, with `SHA256SUMS.txt` and `.sig` beside the zip, exits 0 and names the version being released.
 - **Each build's `--version` names HEAD's short commit with no `-dirty`**, and HEAD is the commit to be tagged (`release_check`'s `build_commit` case).
 
 ### Notes text
@@ -120,32 +117,30 @@ Every release's notes end with these sections, after the approved "what changed"
 
 ```
 ## Which download?
-- **RYOS-windows.zip** — the app: extract and run `RYOS.exe`. `ryos-cli.exe` beside it is the command line. No AI agents.
-- **RYOS-windows-ai.zip** — the app with AI agents: the same, and `ryos-cli.exe mcp` lets Claude run the scripts you tick **Available to agents**.
-- **RYOS-agent.zip** — RYOS Agent: just `ryos-cli.exe`, for letting Claude run an allow-list of your scripts without the app. See the guide's RYOS Agent page.
+Using RYOS-windows-ai.zip or RYOS-agent.zip? They are discontinued and MCP is removed. Close the agent, then download RYOS-windows.zip and extract it into a new folder; your data stays in %APPDATA%\RYOS. `ryos-cli mcp` and `ryos-cli expose` now exit 125, and `ryos-cli list --json` no longer has an `agents` key.
+
+- **RYOS-windows.zip** — the app: extract and run `RYOS.exe`. `ryos-cli.exe` beside it is the command line.
 - **RYOS-portable.zip** — run from source: extract and double-click `run.bat` (needs uv; run `install_uv.bat` first if needed).
-- **SHA256SUMS.txt** — checksums of the four zips.
+- **SHA256SUMS.txt** — checksums of the two zips.
 - **SHA256SUMS.txt.sig** — the signature of `SHA256SUMS.txt`: RYOS checks it before it installs an update, and `ryos-cli verify` checks a zip you downloaded by hand.
 
-All four keep your data in the same place, so you can move between them; each one's update notice names its own zip.
+Both keep your data in the same place, so you can move between them; each one's update notice names its own zip.
 
 ## Updating
-Coming from 2.3.x or earlier? Download this release by hand once (your data stays in %APPDATA%\RYOS); from then on RYOS updates itself (Restart to update in the window, `ryos-cli update` for RYOS Agent).
+Coming from 2.3.x or earlier? Download this release by hand once (your data stays in %APPDATA%\RYOS); from then on RYOS updates itself (Restart to update in the window, or `ryos-cli update`).
 
 ## Check your download
 1. Download only from https://github.com/lqvu-zen/RYOS/releases.
-2. In PowerShell: `Get-FileHash .\RYOS-windows-ai.zip -Algorithm SHA256` (or the zip you downloaded). The hash must match that zip's line in `SHA256SUMS.txt` (letter case does not matter).
-3. Keep `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` beside the zip and run `ryos-cli.exe verify .\RYOS-windows-ai.zip` from an RYOS you already trust: it must exit 0.
+2. In PowerShell: `Get-FileHash .\RYOS-windows.zip -Algorithm SHA256` (or the zip you downloaded). The hash must match that zip's line in `SHA256SUMS.txt` (letter case does not matter).
+3. Keep `SHA256SUMS.txt` and `SHA256SUMS.txt.sig` beside the zip and run `ryos-cli.exe verify .\RYOS-windows.zip` from an RYOS you already trust: it must exit 0.
 4. Right-click `RYOS.exe` (or `ryos-cli.exe`) -> Properties -> Details: the company is **Zenitus (Lê Quang Vũ)**.
 5. SmartScreen's "Unknown publisher" is expected: RYOS is not code-signed. Choose **More info -> Run anyway** only for a download that passed the check.
 ```
 
-Publish with `gh release create vX.Y.Z <the six artifacts> -R lqvu-zen/RYOS --target <full sha of HEAD> --title "vX.Y.Z" --notes-file <notes.md>` (`--prerelease` for a candidate, `--latest` for a release).
+Publish with `gh release create vX.Y.Z <the four artifacts> -R lqvu-zen/RYOS --target <full sha of HEAD> --title "vX.Y.Z" --notes-file <notes.md>` (`--prerelease` for a candidate, `--latest` for a release).
 
 ### Checklist
 
-- [ ] Claude Desktop connects to the `windows-ai` build's `ryos-cli.exe mcp` and runs an exposed script.
-- [ ] Claude Code connects to the `agent` build and runs an exposed script.
 - [ ] `uv run python tests/real_data_smoke.py` on the real data (and `--db <backup>` on an older backup): no count dropped.
 - [ ] The real data looks right after the upgrade (scripts, groups, pipelines, schedules, history).
 - [ ] A fresh download from the candidate's release page installs and starts; SmartScreen's flow; the hash matches `SHA256SUMS.txt`.
@@ -155,7 +150,7 @@ Publish with `gh release create vX.Y.Z <the six artifacts> -R lqvu-zen/RYOS --ta
 ## Try it
 
 - **Unpack:** each zip into a new folder in the scratchpad; run only the program itself from inside it.
-- **Drive:** `uv run python tests/launch_smoke.py --exe <RYOS.exe>` (and `--cli-only` for the agent build); `ryos-cli.exe` `--version`, `list`, `run`, `add`, `expose`, `verify`; `ryos-cli.exe mcp` over plain JSON-RPC (initialize, tools, `list_scripts`, run, poll, stop); the off-screen driver `.claude/skills/run-ryos/driver.py` for the window.
+- **Drive:** `uv run python tests/launch_smoke.py --exe <RYOS.exe>`; `ryos-cli.exe` `--version`, `list`, `run`, `add`, `verify`; `ryos-cli.exe mcp` (exit 125, says MCP was removed); the off-screen driver `.claude/skills/run-ryos/driver.py` for the window.
 - **Throwaway data:** `APPDATA` and `LOCALAPPDATA` point at a scratch folder in the same command, with `RYOS_NO_TOASTS=1` and `RYOS_NO_REGISTRY=1`.
 - **Never:** launch a window on the main screen; sign anything; touch `%APPDATA%\RYOS`; run anything from inside an unpacked folder except the program itself.
 

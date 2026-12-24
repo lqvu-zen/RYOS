@@ -4,24 +4,22 @@ the window.
     ryos list [--json]
     ryos run <script> [--preset LABEL | --params="..."] [--timeout S] [--json]
     ryos pipeline <pipeline> [--timeout S] [--json]
-    ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--expose] [--yes]
+    ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
     ryos edit <script> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
               [--fail-on REGEX]... [--no-fail-on REGEX]... [--fail-on-common on|off]
     ryos remove <script> [--yes]
-    ryos expose <script> on|off [--pipeline] [--yes]
-    ryos expose --group G on|off [--yes]      (the group's scripts and pipelines, as they are now)
-    ryos list --group G                       (only that group; names what is not available yet)
+    ryos list --group G                       (only that group)
     ryos preset add <script> <label> --params="..."   |   ryos preset remove <script> <label>
     ryos history [<script>] [--pipeline] [--limit N] [--json]
     ryos version [--check]
     ryos verify <zip>                         (a zip downloaded by hand, with SHA256SUMS.txt and its .sig beside it)
     ryos update [--rollback] [--yes]          (download, check and install the newer release, or roll back)
 
-Adding, editing, removing and exposing follow the script dialog's own rules
-(``ryos/manage.py``). Letting agents run something, and removing, ask at
-the terminal; without one -- an agent calling ryos-cli, say -- they refuse
-unless given ``--yes`` (docs/archive/release-2.3.0.md, A2). A running window
-rebuilds its rows after any change.
+Adding, editing and removing follow the script dialog's own rules
+(``ryos/manage.py``). Removing asks at the terminal; without one -- a
+scheduled task, say -- it refuses unless given ``--yes``
+(docs/archive/release-2.3.0.md, A2). A running window rebuilds its rows after
+any change.
 
 A script or pipeline is named by its name, ``group/name`` or ``#id``
 (``headless.resolve``). Runs go through the headless runner, so they are the
@@ -45,7 +43,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable, TextIO
@@ -57,10 +54,16 @@ from .headless import (PIPELINE, SCRIPT, TIMEOUT, HeadlessError, HeadlessRunner,
                        Run, Target, resolve)
 from .jobs import STOPPED
 
-COMMANDS = ("list", "run", "pipeline", "mcp",
-            "add", "edit", "remove", "expose", "preset", "history", "version",
+COMMANDS = ("list", "run", "pipeline",
+            "add", "edit", "remove", "preset", "history", "version",
             "verify", "update")
 HIDDEN_COMMANDS = ("apply-update",)
+REMOVED_COMMANDS = {
+    "mcp": "MCP was removed in RYOS 2.4, so AI agents can no longer connect to it. "
+           "Remove RYOS from the agent's MCP settings. `ryos-cli run` still runs "
+           "your scripts.",
+    "expose": "`expose` was removed in RYOS 2.4 together with MCP.",
+}
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -80,7 +83,7 @@ DEFAULT_TAIL = 50
 def is_cli(argv: list[str]) -> bool:
     """Whether a command line is for the CLI rather than the window. Plain
     ``ryos`` (and ``ryos --startup``) still opens the window."""
-    return bool(argv) and (argv[0] in COMMANDS + HIDDEN_COMMANDS
+    return bool(argv) and (argv[0] in (*COMMANDS, *HIDDEN_COMMANDS, *REMOVED_COMMANDS)
                            or argv[0] in ("-h", "--help", "--version"))
 
 
@@ -128,9 +131,6 @@ def _parser() -> argparse.ArgumentParser:
     pipe.add_argument("ref", metavar="PIPELINE")
     common(pipe)
 
-    sub.add_parser("mcp", help="Serve the scripts and pipelines made available to "
-                               "agents over MCP (stdio). Needs the mcp extra.")
-
     params_help = "Write --params=\"--flag value\" when they start with a dash."
     yes_help = "Don't ask; do it (also when RYOS would ask about the path)."
 
@@ -141,8 +141,6 @@ def _parser() -> argparse.ArgumentParser:
     add.add_argument("--workdir", metavar="DIR", help="The folder it runs in.")
     add.add_argument("--params", default="", metavar="TEXT",
                      help="The parameters it runs with. " + params_help)
-    add.add_argument("--expose", action="store_true",
-                     help="Let AI agents run it (asks at the terminal).")
     add.add_argument("--yes", action="store_true", help=yes_help)
 
     ed = sub.add_parser("edit", help="Change a script's name, group, folder, parameters "
@@ -164,15 +162,6 @@ def _parser() -> argparse.ArgumentParser:
     rm = sub.add_parser("remove", help="Remove a script (asks first).")
     rm.add_argument("ref", metavar="SCRIPT")
     rm.add_argument("--yes", action="store_true", help="Don't ask.")
-
-    ex = sub.add_parser("expose", help="Let AI agents run a script or pipeline, or stop.")
-    ex.add_argument("ref", nargs="?", metavar="SCRIPT")
-    ex.add_argument("state", choices=("on", "off"))
-    ex.add_argument("--group", metavar="GROUP",
-                    help="Cover the group's scripts and pipelines as they are now "
-                         "(run it again to take in what was added since).")
-    ex.add_argument("--pipeline", action="store_true", help="REF names a pipeline.")
-    ex.add_argument("--yes", action="store_true", help="Don't ask (turning it on asks).")
 
     pre = sub.add_parser("preset", help="Add or remove a script's saved preset.")
     pre_sub = pre.add_subparsers(dest="preset_action", required=True)
@@ -210,73 +199,36 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _parse(argv: list[str]) -> argparse.Namespace:
-    """``parse_args`` plus the combinations argparse cannot express: an
-    ``expose`` names one item or a group, not both, not neither."""
-    parser = _parser()
-    args = parser.parse_args(argv)
-    if args.command == "expose":
-        if args.group is not None and (args.ref is not None or args.pipeline):
-            parser.error("give --group alone: it covers a group's scripts and pipelines")
-        if args.group is None and args.ref is None:
-            parser.error("name a script or pipeline, or give --group GROUP")
-    return args
-
-
 # -- list ----------------------------------------------------------------------
 
 def _listing(db: ScriptDB, group: str | None = None) -> dict:
     """What ``list`` shows. Never a script's environment: it can hold secrets."""
-    exposed = db.agent_exposed_ids(SCRIPT)
     scripts = [{"id": row[0], "name": row[1], "group": row[8] or "",
                 "ref": Target(SCRIPT, row[0], row[1], row[8] or "").ref,
-                "presets": [label for _pid, label, _p in db.list_param_presets(row[0])],
-                "agents": row[0] in exposed}
+                "presets": [label for _pid, label, _p in db.list_param_presets(row[0])]}
                for row in db.list_all()
                if group is None or (row[8] or "") == group]
-    exposed_pipes = db.agent_exposed_ids(PIPELINE)
     pipelines = []
     for group_name in [*db.list_groups(), ""]:
         if group is not None and group_name != group:
             continue
-        pipelines.extend(_pipeline_rows(db, group_name, exposed_pipes))
+        pipelines.extend(_pipeline_rows(db, group_name))
     return {"scripts": scripts, "pipelines": pipelines}
 
 
-def _pipeline_rows(db: ScriptDB, group: str, exposed_pipes: set[int]) -> list[dict]:
+def _pipeline_rows(db: ScriptDB, group: str) -> list[dict]:
     return [{"id": pid, "name": name, "group": group,
              "ref": Target(PIPELINE, pid, name, group).ref,
-             "steps": len(db.list_pipeline_steps(pid)),
-             "agents": pid in exposed_pipes}
+             "steps": len(db.list_pipeline_steps(pid))}
             for pid, name, *_ in db.list_pipelines(group)]
 
 
-def _print_group_footer(listing: dict, group: str, out: TextIO) -> None:
-    """After ``list --group``: what agents may not run yet."""
-    missing = [Target(SCRIPT, s["id"], s["name"], group)
-               for s in listing["scripts"] if not s["agents"]]
-    missing += [Target(PIPELINE, p["id"], p["name"], group)
-                for p in listing["pipelines"] if not p["agents"]]
-    if missing:
-        print(f"Not available to agents yet: {manage.named(missing)}. "
-              f"`ryos-cli expose --group {subprocess.list2cmdline([group])} on` would offer them.", file=out)
-    else:
-        total = len(listing["scripts"]) + len(listing["pipelines"])
-        print(f"All {total} in {group} are available to agents.", file=out)
-
-
 def _print_listing(listing: dict, out: TextIO) -> None:
-    def notes(*parts):
-        return "  ".join(x for x in parts if x)
-
-    agents = "available to agents"
     rows = [(f"#{s['id']}", "script", s["ref"],
-             notes(f"presets: {', '.join(s['presets'])}" if s["presets"] else "",
-                   agents if s["agents"] else ""))
+             f"presets: {', '.join(s['presets'])}" if s["presets"] else "")
             for s in listing["scripts"]]
     rows += [(f"#{p['id']}", "pipeline", p["ref"],
-              notes(f"{p['steps']} step{'s' if p['steps'] != 1 else ''}",
-                    agents if p["agents"] else ""))
+              f"{p['steps']} step{'s' if p['steps'] != 1 else ''}")
              for p in listing["pipelines"]]
     if not rows:
         print("No scripts or pipelines yet.", file=out)
@@ -395,33 +347,9 @@ def _history_rows(rows: list, failures: dict) -> list[dict]:
              "step": r[9], "by": r[10], "failed_by": failures.get(r[0])} for r in rows]
 
 
-def _expose_group(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
-    """``expose --group G on|off``: tick (or clear) "Available to agents" on
-    what is in the group now. Asks once, naming only what would change."""
-    group = args.group
-    members = manage.group_members(db, group)      # an unknown group: refused
-    if not members:
-        print(manage.empty_group(group), file=out)
-        return EXIT_OK
-    on = args.state == "on"
-    plan = manage.plan_exposure(db, members, on)
-    if not plan.change:
-        print(manage.nothing_new(plan, group), file=out)
-        return EXIT_OK
-    if on:
-        _agreed(manage.exposure_question(plan), args.yes, ask,
-                "Letting agents run something")
-    manage.apply_exposure(db, plan)
-    print(manage.exposure_done(plan, group), file=out)
-    rebuild_window()
-    return EXIT_OK
-
-
 def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
-    """add / edit / remove / expose / preset / history. Raises ManageError."""
+    """add / edit / remove / preset / history. Raises ManageError."""
     command = args.command
-    if command == "expose" and args.group is not None:
-        return _expose_group(args, db, out, ask, rebuild_window)
     if command == "history":
         kind = PIPELINE if args.pipeline else SCRIPT
         target = _find(db, kind, args.ref) if args.ref else None
@@ -436,14 +364,10 @@ def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
                 print(line, file=out)
         return EXIT_OK
     if command == "add":
-        if args.expose:
-            _agreed(f"Let AI agents run {args.file}?", args.yes, ask,
-                    "Letting agents run a script")
         target = manage.add_script(db, args.file, name=args.name, group=args.group,
                                    work_dir=args.workdir, params=args.params,
-                                   expose=args.expose, confirmed=args.yes)
-        said = f"Added {target.ref} (#{target.item_id})"
-        said += ", available to agents." if args.expose else "."
+                                   confirmed=args.yes)
+        said = f"Added {target.ref} (#{target.item_id})."
     elif command == "edit":
         found = _find(db, SCRIPT, args.ref)
         before = db.failure_rules(found.item_id)
@@ -465,15 +389,6 @@ def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
         _agreed(f"Remove {target.ref}?{also}", args.yes, ask, "Removing a script")
         manage.remove_script(db, target)
         said = f"Removed {target.ref}."
-    elif command == "expose":
-        target = _find(db, PIPELINE if args.pipeline else SCRIPT, args.ref)
-        on = args.state == "on"
-        if on:
-            _agreed(f"Let AI agents run {target.ref}?", args.yes, ask,
-                    "Letting agents run something")
-        changed = manage.set_exposed(db, target, on)
-        state = "available to agents" if on else "not available to agents"
-        said = f"{target.ref} is {state}." + ("" if changed else " (It already was.)")
     else:                                   # preset add / remove
         target = _find(db, SCRIPT, args.ref)
         if args.preset_action == "add":
@@ -759,8 +674,11 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
     err = err if err is not None else sys.stderr
     if argv and argv[0] == "apply-update":
         return _apply_update(argv[1:], out, err, swap_effects)
+    if argv and argv[0] in REMOVED_COMMANDS:
+        print(f"ryos: {REMOVED_COMMANDS[argv[0]]}", file=err)
+        return EXIT_REFUSED
     try:
-        args = _parse(argv)
+        args = _parser().parse_args(argv)
     except SystemExit as e:             # --help, --version, or a bad line
         return e.code if isinstance(e.code, int) else EXIT_OK
     if args.command == "version":
@@ -770,8 +688,7 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
         from . import bugreport
         from .settings import LOG_DIR
         for line in bugreport.log_lines(
-                str(LOG_DIR), which=buildinfo.variant(),
-                window=True, cli=True, mcp=True):
+                str(LOG_DIR), window=True, cli=True):
             print(line, file=out)
         if not args.check:
             return EXIT_OK
@@ -793,10 +710,6 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
     if args.command == "update":
         return _update(args, out, err, ask or _ask_at_terminal, fetch_update,
                        download_update, updater, settings)
-    if args.command == "mcp":
-        # Its own start-up: it logs to ryos-mcp.log, and it is long-lived.
-        from .mcpserver import serve
-        return serve()
     if settings is None or db is None:
         from .logger import setup_logging
         from .settings import CLI_LOG_PATH, _load_settings
@@ -812,7 +725,7 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
     # "✓ OK", a name, a script's own output.
     for stream in (out, err):
         _readable(stream)
-    if args.command in ("add", "edit", "remove", "expose", "preset", "history"):
+    if args.command in ("add", "edit", "remove", "preset", "history"):
         try:
             return _manage(args, db, out, ask or _ask_at_terminal,
                            rebuild_window or _rebuild_running_window)
@@ -833,8 +746,6 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
             print(manage.empty_group(group), file=out)
         else:
             _print_listing(listing, out)
-            if group is not None:
-                _print_group_footer(listing, group, out)
         return EXIT_OK
     return _run(args, db, settings, out, err,
                 notify_window if notify_window is not None else _notify_running_window)

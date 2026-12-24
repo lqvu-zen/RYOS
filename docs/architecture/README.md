@@ -6,7 +6,7 @@ These docs record what the code does not show: how an area's pieces connect acro
 
 | Doc | Area |
 |---|---|
-| [run-engine.md](run-engine.md) | How a script or pipeline runs: the job host, worker threads, the output queue, pipeline sequencing, shared by the window, the CLI and the MCP server |
+| [run-engine.md](run-engine.md) | How a script or pipeline runs: the job host, worker threads, the output queue, pipeline sequencing, shared by the window and the CLI |
 | [self-update.md](self-update.md) | Finding, downloading, checking, applying and rolling back this download's update |
 | [window-layout.md](window-layout.md) | The normal and maximised (list + detail) layouts of the main window, and what moves between them |
 

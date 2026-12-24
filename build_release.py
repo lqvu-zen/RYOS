@@ -1,20 +1,18 @@
 """Build every RYOS download into dist/, and check each one.
 
-    uv run --python 3.14 --extra mcp --with cx_Freeze python build_release.py
+    uv run --python 3.14 --with cx_Freeze python build_release.py
 
 Writes:
 
-* ``RYOS-windows.zip``    -- RYOS.exe and ryos-cli.exe, no MCP server;
-* ``RYOS-windows-ai.zip`` -- RYOS.exe and ryos-cli.exe with the MCP server;
-* ``RYOS-agent.zip``      -- ryos-cli.exe alone with MCP, no window and no Qt;
+* ``RYOS-windows.zip``    -- RYOS.exe and ryos-cli.exe;
 * ``RYOS-portable.zip``   -- the source as HEAD holds it, run with uv (``run.bat``);
 * ``SHA256SUMS.txt``      -- a checksum line per zip.
 
-Each zip is checked for what it must hold and must not; a missing exe, Qt
-in the agent build, a frozen build without the release key or with the
+Each zip is checked for what it must hold and must not; a missing exe,
+the MCP SDK that 2.4 removed, a frozen build without the release key or with the
 test-build mark (``TEST_UPDATES``), or a ``__pycache__`` in the source stops
 the script with exit 1 before anything is published. It does not smoke-test the builds --
-``tests/launch_smoke.py`` does that (``--exe`` and ``--cli-only``).
+``tests/launch_smoke.py`` does that (``--exe``).
 """
 
 from __future__ import annotations
@@ -101,7 +99,7 @@ def zip_portable(target: Path) -> list[str]:
 
 
 STAMP = "release_check.passed"
-FROZEN_ZIPS = ("RYOS-windows.zip", "RYOS-windows-ai.zip", "RYOS-agent.zip")
+FROZEN_ZIPS = ("RYOS-windows.zip",)
 NEVER_SKIPPED = ("signature",)
 
 
@@ -175,22 +173,9 @@ def problems_in(name: str, entries: list[str]) -> list[str]:
     if name == "RYOS-windows.zip":
         found += [f"no {exe}" for exe in ("RYOS.exe", "ryos-cli.exe") if exe not in files]
         if has_mcp:
-            found.append("the MCP SDK is in the build without AI agents")
+            found.append("the MCP SDK is in the build")
         if any(e.startswith("lib/cryptography/") for e in entries):
-            found.append("cryptography is in the build without AI agents")
-    elif name == "RYOS-windows-ai.zip":
-        found += [f"no {exe}" for exe in ("RYOS.exe", "ryos-cli.exe") if exe not in files]
-        if not has_mcp:
-            found.append("no MCP SDK in ryos-cli.exe")
-    elif name == "RYOS-agent.zip":
-        if "ryos-cli.exe" not in files:
-            found.append("no ryos-cli.exe")
-        if "RYOS.exe" in files or any("/qtui/" in e for e in entries):
-            found.append("the window is in the agent build")
-        if any(f.lower().startswith(("qt6", "pyside6", "shiboken6")) for f in files):
-            found.append("Qt is in the agent build")
-        if not any(e.startswith("lib/mcp/") for e in entries):
-            found.append("no MCP SDK")
+            found.append("cryptography is in the build")
     else:
         found += [f"no {f}" for f in (*PORTABLE_FILES, "ryos/__init__.py")
                   if f not in entries]
@@ -223,11 +208,6 @@ def main() -> int:
     if buildinfo.build_python_refusal():
         sys.exit(buildinfo.build_python_refusal())
     clear_stamp(DIST)
-    try:
-        import mcp  # noqa: F401
-    except ImportError:
-        sys.exit("The builds carry the MCP server: run this as\n"
-                 "  uv run --python 3.14 --extra mcp --with cx_Freeze python build_release.py")
     DIST.mkdir(exist_ok=True)
     for variant in BUILDS:
         build(variant)

@@ -617,6 +617,8 @@ def check_script_dialog(app):
     import sys as _sys
     import tempfile
 
+    from PySide6.QtWidgets import QCheckBox
+
     from ryos import scriptform
     from ryos.db import ScriptDB
     from ryos.qtui.scriptdialog import ScriptDialog
@@ -741,32 +743,15 @@ def check_script_dialog(app):
     if db.get(sid)[7] or scriptform.load_form(db, sid).env_text:
         PROBLEMS.append(f"clearing the environment left {db.get(sid)[7]!r}")
 
-    # Available to agents: off until ticked, saved on Save, shown on reopening.
     dlg = ScriptDialog(db=db, script_id=sid)
-    if dlg.agent.isChecked():
-        PROBLEMS.append("a script was available to agents before anyone said so")
-    dlg.agent.setChecked(True)
-    dlg.save()
-    if not db.is_agent_exposed("script", sid) \
-            or not ScriptDialog(db=db, script_id=sid).agent.isChecked():
-        PROBLEMS.append("Available to agents was not saved, or not shown again")
-
-    # The download without AI agents hides the box -- and a save keeps the flag,
-    # so moving between downloads never loses it.
-    import types as _types
-    from unittest import mock as _mock
-    with _mock.patch.dict(_sys.modules,
-                          {"ryos._build_info": _types.SimpleNamespace(VARIANT="windows")}):
-        dlg = ScriptDialog(db=db, script_id=sid)
-        dlg.show()
-        app.processEvents()
-        visible = dlg.agent.isVisible()
-        if not dlg.t_env.isVisible():
-            PROBLEMS.append("an existing script with an interpreter opened with Advanced closed")
-        dlg.save()
-        dlg.close()
-    if visible or not db.is_agent_exposed("script", sid):
-        PROBLEMS.append("without AI agents the box showed, or a save cleared the flag")
+    dlg.show()
+    app.processEvents()
+    offered = [b.text() for b in dlg.findChildren(QCheckBox) if "agent" in b.text().lower()]
+    if offered:
+        PROBLEMS.append(f"the script dialog still offers {offered}")
+    if not dlg.t_env.isVisible():
+        PROBLEMS.append("an existing script with an interpreter opened with Advanced closed")
+    dlg.close()
 
     # -- verdicts: refuse, and ask about a missing file ---------------------------------
     dlg = ScriptDialog(db=db, default_group="First", path_exists=lambda p: False)
@@ -1040,6 +1025,8 @@ def check_pipeline_editor(app):
     import sys as _sys
     import tempfile
 
+    from PySide6.QtWidgets import QCheckBox
+
     from ryos import pipelinesteps
     from ryos.db import (FAIL_CONTINUE, TRIGGER_AFTER, TRIGGER_WITH,
                          WHEN_ON_FAILURE, ScriptDB)
@@ -1143,34 +1130,15 @@ def check_pipeline_editor(app):
     dlg.name_edit.setText("   ")
     if dlg.save() or warned != [pipelinesteps.NAME_REQUIRED[0]]:
         PROBLEMS.append("an empty pipeline name was accepted")
-    if dlg.agent.isChecked():
-        PROBLEMS.append("a pipeline was available to agents before anyone said so")
-    dlg.agent.setChecked(True)
+    offered = [b.text() for b in dlg.findChildren(QCheckBox) if "agent" in b.text().lower()]
+    if offered:
+        PROBLEMS.append(f"the pipeline editor still offers {offered}")
     dlg.name_edit.setText(" Renamed ")
     dlg.save()
     if db.list_pipelines("G")[0][1] != "Renamed" or saved != [True]:
         PROBLEMS.append("Save did not rename, or did not report back")
-    reopened = PipelineEditorDialog(db=db, pipeline_id=pid, name="Renamed", group="G")
-    if not db.is_agent_exposed("pipeline", pid) or not reopened.agent.isChecked():
-        PROBLEMS.append("Available to agents was not saved, or not shown again")
-    reopened.deleteLater()
-    # Without AI agents in this download: hidden, and Save keeps the flag.
-    import types as _types
-    from unittest import mock as _mock
-    with _mock.patch.dict(_sys.modules,
-                          {"ryos._build_info": _types.SimpleNamespace(VARIANT="windows")}):
-        hidden = PipelineEditorDialog(db=db, pipeline_id=pid, name="Renamed", group="G")
-        hidden.show()
-        app.processEvents()
-        shown = hidden.agent.isVisible()
-        hidden.save()
-        hidden.close()
-        hidden.deleteLater()
-    if shown or not db.is_agent_exposed("pipeline", pid):
-        PROBLEMS.append("without AI agents the pipeline's box showed, or Save cleared it")
-
     print("  [ok] pipeline editor: labels, Add Step choices, move, with-prev, "
-          "policy combos, step presets, add/remove, rename and agents, all stored")
+          "policy combos, step presets, add/remove, rename, all stored")
     dlg.deleteLater()
 
 
@@ -3132,13 +3100,12 @@ def check_select_mode(app):
 def check_select_on_compact_and_maximised(app):
     """Select mode on compact rows and the maximised list: ticking with real
     row clicks, Select All, Run selected, Delete selected, a search active,
-    and Make available / unavailable to agents, also on the All tab."""
+    exactly three buttons, and ticking on the All tab."""
     import sys as _sys
     import tempfile
-    import types as _types
-    from unittest import mock
 
     from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QPushButton
 
     from ryos.db import ScriptDB
 
@@ -3156,166 +3123,136 @@ def check_select_on_compact_and_maximised(app):
         db.add_pipeline_step(pid, ids["s0"])
         return db, ids, pid
 
-    build = {"ryos._build_info": _types.SimpleNamespace(VARIANT="windows-ai")}
-    with mock.patch.dict(_sys.modules, build):
-        for surface in ("compact rows", "maximised list"):
-            db, ids, pid = make_db()
-            bridge = _RecordingBridge(db)
-            win = _open_window(app, db, compact=surface == "compact rows",
-                               workspace=surface == "maximised list", bridge=bridge)
-            asked: list = []
-            told: list = []
-            win.ask_yes_no = lambda title, q, asked=asked: asked.append(q) or True
-            win.inform = lambda title, text, told=told: told.append(title)
+    for surface in ("compact rows", "maximised list"):
+        db, ids, pid = make_db()
+        bridge = _RecordingBridge(db)
+        win = _open_window(app, db, compact=surface == "compact rows",
+                           workspace=surface == "maximised list", bridge=bridge)
+        asked: list = []
+        told: list = []
+        win.ask_yes_no = lambda title, q, asked=asked: asked.append(q) or True
+        win.inform = lambda title, text, told=told: told.append(title)
 
-            def settle():
-                for _ in range(3):
-                    app.processEvents()
+        def settle():
+            for _ in range(3):
+                app.processEvents()
 
-            def card(name):
-                return next(c for c in win.selectable_cards() if c._name == name)
+        def card(name):
+            return next(c for c in win.selectable_cards() if c._name == name)
 
-            def tick(name):
-                target = card(name)
-                return _click_like_a_person(
-                    app, win, target, pos=QPoint(target.width() // 2, 4),
-                    where=f"{surface}: the {name} row in select mode")
+        def tick(name):
+            target = card(name)
+            return _click_like_a_person(
+                app, win, target, pos=QPoint(target.width() // 2, 4),
+                where=f"{surface}: the {name} row in select mode")
 
-            def press(button, what):
-                return _click_like_a_person(app, win, button,
-                                            where=f"{surface}: {what}")
+        def press(button, what):
+            return _click_like_a_person(app, win, button,
+                                        where=f"{surface}: {what}")
 
-            try:
-                if surface == "maximised list" and not win.workspace:
-                    PROBLEMS.append("maximised: the layout did not turn on")
-                    continue
-                win.set_select_mode(True)
-                settle()
-                tick("s0")
-                tick("p")
-                if win.select_label.text() != "2 of 4 selected":
-                    PROBLEMS.append(f"{surface}: two row clicks gave "
-                                    f"{win.select_label.text()!r}")
-                press(win.select_all_button, "Select All")
-                if len(win.selected_cards()) != 4:
-                    PROBLEMS.append(f"{surface}: Select All ticked "
-                                    f"{len(win.selected_cards())} of 4")
-                press(win.run_selected_button, "Run selected")
-                if set(bridge.started) != {("script", ids["s0"]), ("script", ids["s1"]),
-                                           ("script", ids["s2"]), ("pipeline", pid)} \
-                        or len(bridge.started) != 4:
-                    PROBLEMS.append(f"{surface}: Run selected started {bridge.started}")
-                if win.statusBar().currentMessage() != "Started 3 scripts and 1 pipeline.":
-                    PROBLEMS.append(f"{surface}: Run selected said "
-                                    f"{win.statusBar().currentMessage()!r}")
-                press(win.select_all_button, "Deselect All")
-                if win.selected_cards():
-                    PROBLEMS.append(f"{surface}: Deselect All left something ticked")
+        try:
+            if surface == "maximised list" and not win.workspace:
+                PROBLEMS.append("maximised: the layout did not turn on")
+                continue
+            win.set_select_mode(True)
+            settle()
+            tick("s0")
+            tick("p")
+            if win.select_label.text() != "2 of 4 selected":
+                PROBLEMS.append(f"{surface}: two row clicks gave "
+                                f"{win.select_label.text()!r}")
+            press(win.select_all_button, "Select All")
+            if len(win.selected_cards()) != 4:
+                PROBLEMS.append(f"{surface}: Select All ticked "
+                                f"{len(win.selected_cards())} of 4")
+            press(win.run_selected_button, "Run selected")
+            if set(bridge.started) != {("script", ids["s0"]), ("script", ids["s1"]),
+                                       ("script", ids["s2"]), ("pipeline", pid)} \
+                    or len(bridge.started) != 4:
+                PROBLEMS.append(f"{surface}: Run selected started {bridge.started}")
+            if win.statusBar().currentMessage() != "Started 3 scripts and 1 pipeline.":
+                PROBLEMS.append(f"{surface}: Run selected said "
+                                f"{win.statusBar().currentMessage()!r}")
+            press(win.select_all_button, "Deselect All")
+            if win.selected_cards():
+                PROBLEMS.append(f"{surface}: Deselect All left something ticked")
 
-                win.set_select_mode(True)
-                win.search_box.setText("s1")
-                settle()
-                shown = [c._name for c in win.selectable_cards() if not c.isHidden()]
-                if shown != ["s1"]:
-                    PROBLEMS.append(f"{surface}: the search for s1 left {shown} showing")
-                press(win.select_all_button, "Select All with a search")
-                ticked = win.selected_cards()
-                hidden_ticked = [c._name for c in ticked if c.isHidden()]
-                if hidden_ticked:
-                    PROBLEMS.append(f"{surface}: with a search for s1, Select All "
-                                    f"ticked hidden rows {hidden_ticked}")
-                bridge.started.clear()
-                press(win.run_selected_button, "Run selected with a search")
-                if bridge.started != [("script", ids["s1"])]:
-                    PROBLEMS.append(f"{surface}: with a search for s1, Run selected "
-                                    f"started {bridge.started}")
-                win.search_box.clear()
-                settle()
+            win.set_select_mode(True)
+            win.search_box.setText("s1")
+            settle()
+            shown = [c._name for c in win.selectable_cards() if not c.isHidden()]
+            if shown != ["s1"]:
+                PROBLEMS.append(f"{surface}: the search for s1 left {shown} showing")
+            press(win.select_all_button, "Select All with a search")
+            ticked = win.selected_cards()
+            hidden_ticked = [c._name for c in ticked if c.isHidden()]
+            if hidden_ticked:
+                PROBLEMS.append(f"{surface}: with a search for s1, Select All "
+                                f"ticked hidden rows {hidden_ticked}")
+            bridge.started.clear()
+            press(win.run_selected_button, "Run selected with a search")
+            if bridge.started != [("script", ids["s1"])]:
+                PROBLEMS.append(f"{surface}: with a search for s1, Run selected "
+                                f"started {bridge.started}")
+            win.search_box.clear()
+            settle()
 
-                win.set_select_mode(False)
-                ids["tmp"] = db.add("tmp", str(Path(tempfile.mkdtemp()) / "tmp.py"),
-                                    "", _sys.executable, "G")
-                tmp_pipeline = db.create_pipeline("tmpP", "G")
-                win.reload()
-                settle()
-                win.set_select_mode(True)
-                settle()
-                tick("tmp")
-                tick("tmpP")
-                asked.clear()
-                press(win.delete_selected_button, "Delete selected")
-                settle()
-                if len(asked) != 1 or not asked[0].startswith(
-                        "Delete 1 script and 1 pipeline?"):
-                    PROBLEMS.append(f"{surface}: Delete selected asked {asked}")
-                if db.get(ids["tmp"]) is not None or any(
-                        p[0] == tmp_pipeline for p in db.list_pipelines("G")):
-                    PROBLEMS.append(f"{surface}: Delete selected left the ticked "
-                                    "script or pipeline")
-                if win.select_mode or win.select_bar.isVisible():
-                    PROBLEMS.append(f"{surface}: select mode survived deleting")
-                if surface == "maximised list" and not win.workspace:
-                    PROBLEMS.append("maximised: deleting left the maximised layout")
+            win.set_select_mode(False)
+            ids["tmp"] = db.add("tmp", str(Path(tempfile.mkdtemp()) / "tmp.py"),
+                                "", _sys.executable, "G")
+            tmp_pipeline = db.create_pipeline("tmpP", "G")
+            win.reload()
+            settle()
+            win.set_select_mode(True)
+            settle()
+            tick("tmp")
+            tick("tmpP")
+            asked.clear()
+            press(win.delete_selected_button, "Delete selected")
+            settle()
+            if len(asked) != 1 or not asked[0].startswith(
+                    "Delete 1 script and 1 pipeline?"):
+                PROBLEMS.append(f"{surface}: Delete selected asked {asked}")
+            if db.get(ids["tmp"]) is not None or any(
+                    p[0] == tmp_pipeline for p in db.list_pipelines("G")):
+                PROBLEMS.append(f"{surface}: Delete selected left the ticked "
+                                "script or pipeline")
+            if win.select_mode or win.select_bar.isVisible():
+                PROBLEMS.append(f"{surface}: select mode survived deleting")
+            if surface == "maximised list" and not win.workspace:
+                PROBLEMS.append("maximised: deleting left the maximised layout")
 
-                win.set_select_mode(True)
-                settle()
-                tick("s0")
-                tick("p")
-                asked.clear()
-                told.clear()
-                press(win.agents_off_button, "Make unavailable to agents")
-                if asked or db.is_agent_exposed("script", ids["s0"]) \
-                        or db.is_agent_exposed("pipeline", pid) \
-                        or len(win.selected_cards()) != 2:
-                    PROBLEMS.append(f"{surface}: unavailable asked {asked}, exposed "
-                                    "something, or dropped the ticks")
-                press(win.agents_on_button, "Make available to agents")
-                if len(asked) != 1 or "Will make 2" not in asked[0] \
-                        or not db.is_agent_exposed("script", ids["s0"]) \
-                        or not db.is_agent_exposed("pipeline", pid) \
-                        or len(win.selected_cards()) != 2:
-                    PROBLEMS.append(f"{surface}: available asked {asked}, or did "
-                                    "not expose both, or dropped the ticks")
+            win.set_select_mode(True)
+            settle()
+            buttons = [b.text() for b in win.select_bar.findChildren(QPushButton)
+                       if b.isVisibleTo(win)]
+            if buttons != ["Select All", "Run selected", "Delete selected"]:
+                PROBLEMS.append(f"{surface}: the select bar shows {buttons}")
 
-                win.show_group(None)
-                settle()
-                if not win.showing_all():
-                    PROBLEMS.append(f"{surface}: the All tab did not show")
-                for c in win.selectable_cards():
-                    c.checkbox.setChecked(False)
-                tick("s1")
-                tick("h0")
-                asked.clear()
-                press(win.agents_on_button, "Make available to agents on All")
-                if len(asked) != 1 or "Will make 2" not in asked[0] \
-                        or not db.is_agent_exposed("script", ids["s1"]) \
-                        or not db.is_agent_exposed("script", ids["h0"]) \
-                        or len(win.selected_cards()) != 2:
-                    PROBLEMS.append(f"{surface}, All tab: available asked {asked}, "
-                                    "or did not expose both, or dropped the ticks")
-                asked.clear()
-                press(win.agents_off_button, "Make unavailable to agents on All")
-                if asked or db.is_agent_exposed("script", ids["s1"]) \
-                        or db.is_agent_exposed("script", ids["h0"]) \
-                        or len(win.selected_cards()) != 2:
-                    PROBLEMS.append(f"{surface}, All tab: unavailable asked {asked}, "
-                                    "left something exposed, or dropped the ticks")
-            finally:
-                _close_window(app, win)
+            win.show_group(None)
+            settle()
+            if not win.showing_all():
+                PROBLEMS.append(f"{surface}: the All tab did not show")
+            for c in win.selectable_cards():
+                c.checkbox.setChecked(False)
+            tick("s1")
+            tick("h0")
+            if sorted(c._name for c in win.selected_cards()) != ["h0", "s1"]:
+                PROBLEMS.append(f"{surface}, All tab: two row clicks ticked "
+                                f"{[c._name for c in win.selected_cards()]}")
+        finally:
+            _close_window(app, win)
     print("  [ok] select mode (compact rows, maximised list): real row clicks "
           "tick, Select All, Run selected starts all, Delete selected asks once "
-          "and leaves the mode, a search active, agents on / off on a group "
-          "and on All")
+          "and leaves the mode, a search active, three buttons, ticking on All")
 
 
 def check_select_with_a_search(app):
     """Select mode while a search hides rows (SM-13): Select All, the count,
-    Run, Delete and the agent buttons take only the rows the search shows; a
-    row ticked before it keeps its tick and is left alone until it shows."""
+    Run and Delete take only the rows the search shows; a row ticked before
+    it keeps its tick and is left alone until it shows."""
     import sys as _sys
     import tempfile
-    import types as _types
-    from unittest import mock
 
     from PySide6.QtCore import QPoint
 
@@ -3343,131 +3280,113 @@ def check_select_with_a_search(app):
     in_group = {"alpha1", "alpha2", "alpha pipe"}
     cases = (
         ("G", "beta1", in_group, "3 of 3 selected", "2 of 5 selected",
-         "Will make 3", "Delete 2 scripts and 1 pipeline?"),
+         "Delete 2 scripts and 1 pipeline?"),
         (None, "gamma", in_group | {"alpha3"}, "4 of 4 selected", "2 of 8 selected",
-         "Will make 4", "Delete 3 scripts and 1 pipeline?"),
+         "Delete 3 scripts and 1 pipeline?"),
     )
-    build = {"ryos._build_info": _types.SimpleNamespace(VARIANT="windows-ai")}
-    with mock.patch.dict(_sys.modules, build):
-        for surface in ("normal rows", "compact rows", "maximised list"):
-            for tab, before, found, bar, bar_after, will_make, prompt in cases:
-                where = f"{surface}, {tab or 'All'}"
-                db, ids = make_db()
-                bridge = _RecordingBridge(db)
-                win = _open_window(app, db, group=tab, compact=surface == "compact rows",
-                                   workspace=surface == "maximised list",
-                                   bridge=bridge)
-                asked: list = []
-                win.ask_yes_no = lambda title, q, asked=asked: asked.append(q) or True
-                win.inform = lambda title, text, where=where: PROBLEMS.append(
-                    f"{where}: said {title!r}: {text!r}")
+    for surface in ("normal rows", "compact rows", "maximised list"):
+        for tab, before, found, bar, bar_after, prompt in cases:
+            where = f"{surface}, {tab or 'All'}"
+            db, ids = make_db()
+            bridge = _RecordingBridge(db)
+            win = _open_window(app, db, group=tab, compact=surface == "compact rows",
+                               workspace=surface == "maximised list",
+                               bridge=bridge)
+            asked: list = []
+            win.ask_yes_no = lambda title, q, asked=asked: asked.append(q) or True
+            win.inform = lambda title, text, where=where: PROBLEMS.append(
+                f"{where}: said {title!r}: {text!r}")
 
-                def settle():
-                    for _ in range(3):
-                        app.processEvents()
+            def settle():
+                for _ in range(3):
+                    app.processEvents()
 
-                def pages():
-                    return (list(win.all_pages.values()) if tab is None
-                            else [win.card_lists[tab]])
+            def pages():
+                return (list(win.all_pages.values()) if tab is None
+                        else [win.card_lists[tab]])
 
-                def rows():
-                    return [c for page in pages() for c in page.cards]
+            def rows():
+                return [c for page in pages() for c in page.cards]
 
-                def boxes():
-                    return {c._name for c in rows() if c.checkbox.isChecked()}
+            def boxes():
+                return {c._name for c in rows() if c.checkbox.isChecked()}
 
-                def tick(name):
-                    page, row = next((p, c) for p in pages() for c in p.cards
-                                     if c._name == name)
-                    page.show_row(row)
-                    settle()
-                    _click_like_a_person(app, win, row, pos=QPoint(row.width() // 2, 4),
-                                         where=f"{where}: the {name} row")
+            def tick(name):
+                page, row = next((p, c) for p in pages() for c in p.cards
+                                 if c._name == name)
+                page.show_row(row)
+                settle()
+                _click_like_a_person(app, win, row, pos=QPoint(row.width() // 2, 4),
+                                     where=f"{where}: the {name} row")
 
-                def press(button, what):
-                    _click_like_a_person(app, win, button, where=f"{where}: {what}")
+            def press(button, what):
+                _click_like_a_person(app, win, button, where=f"{where}: {what}")
 
-                def expect(what, got, wanted):
-                    if got != wanted:
-                        PROBLEMS.append(f"{where}: {what}: {got!r}, not {wanted!r}")
+            def expect(what, got, wanted):
+                if got != wanted:
+                    PROBLEMS.append(f"{where}: {what}: {got!r}, not {wanted!r}")
 
-                try:
-                    win.set_select_mode(True)
-                    settle()
-                    tick(before)
-                    win.search_box.setText("alpha")
-                    settle()
-                    expect("the bar with the only ticked row hidden",
-                           win.select_label.text(), selection.HINT)
+            try:
+                win.set_select_mode(True)
+                settle()
+                tick(before)
+                win.search_box.setText("alpha")
+                settle()
+                expect("the bar with the only ticked row hidden",
+                       win.select_label.text(), selection.HINT)
 
-                    press(win.select_all_button, "Select All")
-                    expect("Select All ticked", boxes(), found | {before})
-                    expect("the bar", win.select_label.text(), bar)
-                    expect("the button", win.select_all_button.text(), "Deselect All")
+                press(win.select_all_button, "Select All")
+                expect("Select All ticked", boxes(), found | {before})
+                expect("the bar", win.select_label.text(), bar)
+                expect("the button", win.select_all_button.text(), "Deselect All")
 
-                    press(win.run_selected_button, "Run selected")
-                    expect("Run selected started", sorted(bridge.started),
-                           sorted(ids[n] for n in found))
+                press(win.run_selected_button, "Run selected")
+                expect("Run selected started", sorted(bridge.started),
+                       sorted(ids[n] for n in found))
 
-                    press(win.agents_on_button, "Make available")
-                    expect("Make available asked", [will_make in q for q in asked],
-                           [True])
-                    expect("made available",
-                           {n for n in ids if db.is_agent_exposed(*ids[n])}, found)
-                    win.search_box.setText("alpha1")
-                    settle()
-                    press(win.agents_off_button, "Make unavailable")
-                    expect("left available",
-                           {n for n in ids if db.is_agent_exposed(*ids[n])},
-                           found - {"alpha1"})
-                    win.search_box.setText("alpha")
-                    settle()
+                win.reload()
+                settle()
+                expect("ticks after a reload", boxes(), found | {before})
+                expect("the bar after a reload", win.select_label.text(), bar)
 
-                    win.reload()
-                    settle()
-                    expect("ticks after a reload", boxes(), found | {before})
-                    expect("the bar after a reload", win.select_label.text(), bar)
+                press(win.select_all_button, "Deselect All")
+                expect("Deselect All left", boxes(), {before})
+                tick("alpha1")
+                win.search_box.clear()
+                settle()
+                expect("the bar with the search cleared",
+                       win.select_label.text(), bar_after)
+                expect("the button with the search cleared",
+                       win.select_all_button.text(), "Select All")
 
-                    press(win.select_all_button, "Deselect All")
-                    expect("Deselect All left", boxes(), {before})
-                    tick("alpha1")
-                    win.search_box.clear()
-                    settle()
-                    expect("the bar with the search cleared",
-                           win.select_label.text(), bar_after)
-                    expect("the button with the search cleared",
-                           win.select_all_button.text(), "Select All")
-
-                    win.search_box.setText("alpha")
-                    settle()
-                    press(win.select_all_button, "Select All again")
-                    asked.clear()
-                    press(win.delete_selected_button, "Delete selected")
-                    settle()
-                    expect("Delete selected asked", [q.startswith(prompt) for q in asked],
-                           [True])
-                    left = {r[1] for r in db.list_all()} | {
-                        p[1] for p in db.list_pipelines("G")}
-                    expect("Delete selected left", left, set(ids) - found)
-                finally:
-                    _close_window(app, win)
+                win.search_box.setText("alpha")
+                settle()
+                press(win.select_all_button, "Select All again")
+                asked.clear()
+                press(win.delete_selected_button, "Delete selected")
+                settle()
+                expect("Delete selected asked", [q.startswith(prompt) for q in asked],
+                       [True])
+                left = {r[1] for r in db.list_all()} | {
+                    p[1] for p in db.list_pipelines("G")}
+                expect("Delete selected left", left, set(ids) - found)
+            finally:
+                _close_window(app, win)
     print("  [ok] select mode with a search: Select All, the count, Run, Delete and "
-          "the agent buttons take only the rows shown; an earlier tick waits "
+          "an earlier tick waits "
           "(normal, compact, maximised, All)")
 
 
 def check_select_bar_fits(app):
     """The select bar's buttons and count stay readable (SM-15, SM-13).
 
-    Found by the 2.3.1 release test: with the two agent buttons the bar's one
-    row needed about 750 px, so at the 480 minimum, at 540 and in the
-    maximised list's 380 px column every button was cut and the count wrapped
-    a word a line. Both builds, full and compact rows, normal and maximised.
+    Found by the 2.3.1 release test: with five buttons the bar's one row
+    needed about 750 px, so at the 480 minimum, at 540 and in the maximised
+    list's 380 px column every button was cut and the count wrapped a word a
+    line. Full and compact rows, normal and maximised.
     """
     import sys as _sys
     import tempfile
-    import types as _types
-    from unittest import mock
 
     from PySide6.QtCore import Qt
 
@@ -3496,7 +3415,6 @@ def check_select_bar_fits(app):
         area = bar.layout().contentsRect()
         room = area.width()
         shown = [b for b in (win.select_all_button, win.run_selected_button,
-                             win.agents_on_button, win.agents_off_button,
                              win.delete_selected_button) if b.isVisibleTo(win)]
         for b in shown:
             # Only a button wider than the whole bar may be cut.
@@ -3522,54 +3440,51 @@ def check_select_bar_fits(app):
             PROBLEMS.append(f"select bar, {where}: the message is squeezed "
                             f"to {label.width()} of {room} px")
 
-    for variant in ("windows-ai", "windows"):
-        build = {"ryos._build_info": _types.SimpleNamespace(VARIANT=variant)}
-        with mock.patch.dict(_sys.modules, build):
-            for compact in (False, True):
-                win = MainWindow(REFERENCE["dark"], settings={
-                    "quick_run_enabled": False, "compact_mode": compact})
-                win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
-                win.move(-4000, -4000)
-                win.resize(540, 640)
-                win.show()
-                win.load_from_db(db)
-                win.show_group("G")
+    for compact in (False, True):
+        win = MainWindow(REFERENCE["dark"], settings={
+            "quick_run_enabled": False, "compact_mode": compact})
+        win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        win.move(-4000, -4000)
+        win.resize(540, 640)
+        win.show()
+        win.load_from_db(db)
+        win.show_group("G")
+        pump()
+        for width in (MainWindow.MIN_WIDTH, 540, "maximised"):
+            if width == "maximised":
+                win.resize(1600, 900)
                 pump()
-                for width in (MainWindow.MIN_WIDTH, 540, "maximised"):
-                    if width == "maximised":
-                        win.resize(1600, 900)
-                        pump()
-                        win.set_workspace(True)     # what maximising does
-                    else:
-                        win.resize(width, 640)
-                    pump()
-                    # After set_workspace: its reload leaves select mode (SM-16).
-                    win.set_select_mode(True)
-                    pump()
-                    where = (f"{variant}, {'compact' if compact else 'full'} rows, "
-                             f"{width}")
-                    fits(win, where + ", hint")
-                    win.selectable_cards()[0].checkbox.click()
-                    pump()
-                    if win.select_label.text() != "1 of 4 selected":
-                        PROBLEMS.append(f"select bar, {where}: ticking said "
-                                        f"{win.select_label.text()!r}")
-                    fits(win, where + ", count")
-                    win.select_all_button.click()
-                    pump()
-                    if len(win.selected_cards()) != 4:
-                        PROBLEMS.append(f"select bar, {where}: Select All ticked "
-                                        f"{len(win.selected_cards())} of 4")
-                    fits(win, where + ", Deselect All")
-                    if width == MainWindow.MIN_WIDTH and \
-                            win.minimumSizeHint().width() > MainWindow.MIN_WIDTH:
-                        PROBLEMS.append(f"select bar, {where}: the window's minimum "
-                                        f"grew to {win.minimumSizeHint().width()}")
-                    win.set_select_mode(False)
-                win.hide()
-                win.deleteLater()
+                win.set_workspace(True)     # what maximising does
+            else:
+                win.resize(width, 640)
+            pump()
+            # After set_workspace: its reload leaves select mode (SM-16).
+            win.set_select_mode(True)
+            pump()
+            where = (f"{'compact' if compact else 'full'} rows, "
+                     f"{width}")
+            fits(win, where + ", hint")
+            win.selectable_cards()[0].checkbox.click()
+            pump()
+            if win.select_label.text() != "1 of 4 selected":
+                PROBLEMS.append(f"select bar, {where}: ticking said "
+                                f"{win.select_label.text()!r}")
+            fits(win, where + ", count")
+            win.select_all_button.click()
+            pump()
+            if len(win.selected_cards()) != 4:
+                PROBLEMS.append(f"select bar, {where}: Select All ticked "
+                                f"{len(win.selected_cards())} of 4")
+            fits(win, where + ", Deselect All")
+            if width == MainWindow.MIN_WIDTH and \
+                    win.minimumSizeHint().width() > MainWindow.MIN_WIDTH:
+                PROBLEMS.append(f"select bar, {where}: the window's minimum "
+                                f"grew to {win.minimumSizeHint().width()}")
+            win.set_select_mode(False)
+        win.hide()
+        win.deleteLater()
     print("  [ok] select bar: every button whole and the count on one line at "
-          "480, 540 and maximised, full and compact rows, with and without agents")
+          "480, 540 and maximised, full and compact rows")
 
 
 def check_group_management(app):

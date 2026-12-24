@@ -2045,10 +2045,9 @@ class TestFixtureUpgrades(unittest.TestCase):
         self.assertTrue({7, 8, 9, 10} <= versions, versions)
 
 
-class TestAgentExposure(unittest.TestCase):
-    """Whether an agent may run a script or pipeline (schema v9). Off unless
-    its owner turns it on; copies within the database keep it; an import
-    never grants it."""
+class TestStoredAgentTicks(unittest.TestCase):
+    """The ticks RYOS 2.2 and 2.3 stored for AI agents (schema v9). 2.4 has no
+    use for them: it keeps each one as it is, and never sets one on a copy."""
 
     def setUp(self):
         self.db = _make_db()
@@ -2058,7 +2057,27 @@ class TestAgentExposure(unittest.TestCase):
         self.pid = self.db.create_pipeline("P", "G")
         self.db.add_pipeline_step(self.pid, self.sid)
 
-    def test_the_migration_turns_nothing_on_and_is_safe_twice(self):
+    def tick_both(self):
+        with self.db._connect() as conn:
+            conn.execute("UPDATE scripts SET agent_exposed=1")
+            conn.execute("UPDATE pipelines SET agent_exposed=1")
+            conn.commit()
+
+    @staticmethod
+    def ticked(db):
+        with db._connect() as conn:
+            return tuple([r[0] for r in conn.execute(
+                f"SELECT id FROM {table} WHERE agent_exposed=1 ORDER BY id")]
+                for table in ("scripts", "pipelines"))
+
+    def test_a_new_database_still_has_the_column(self):
+        with self.db._connect() as conn:
+            for table in ("scripts", "pipelines"):
+                with self.subTest(table=table):
+                    self.assertIn("agent_exposed", [
+                        r[1] for r in conn.execute(f"PRAGMA table_info({table})")])
+
+    def test_the_migration_ticks_nothing_and_is_safe_twice(self):
         from ryos.db import _migrate_agent_exposed
         conn = sqlite3.connect(":memory:")
         conn.execute("CREATE TABLE scripts (id INTEGER PRIMARY KEY, name TEXT)")
@@ -2073,50 +2092,43 @@ class TestAgentExposure(unittest.TestCase):
                                  [(0,)])
         conn.close()
 
-    def test_off_until_turned_on(self):
-        for kind, item_id in (("script", self.sid), ("pipeline", self.pid)):
-            with self.subTest(kind=kind):
-                self.assertFalse(self.db.is_agent_exposed(kind, item_id))
-                self.assertEqual(self.db.agent_exposed_ids(kind), set())
-                self.db.set_agent_exposed(kind, item_id, True)
-                self.assertTrue(self.db.is_agent_exposed(kind, item_id))
-                self.assertEqual(self.db.agent_exposed_ids(kind), {item_id})
-                self.db.set_agent_exposed(kind, item_id, False)
-                self.assertEqual(self.db.agent_exposed_ids(kind), set())
+    def test_saves_and_moves_leave_them_as_they_are(self):
+        self.tick_both()
+        want = ([self.sid], [self.pid])
+        self.db.update(self.sid, "S2", "/other.py", "--x", "", "G")
+        self.assertEqual(self.ticked(self.db), want)
+        self.db.rename_pipeline(self.pid, "P2")
+        self.db.add_pipeline_step(self.pid, self.sid)
+        self.assertEqual(self.ticked(self.db), want)
+        apply_move(self.db, "script", self.sid, "H")
+        apply_move(self.db, "pipeline", self.pid, "H")
+        self.assertEqual(self.ticked(self.db), want)
 
-    def test_clones_and_copies_keep_it(self):
-        self.db.set_agent_exposed("script", self.sid, True)
-        self.db.set_agent_exposed("pipeline", self.pid, True)
-        made = {
-            "script clone": ("script", cardmenu.clone(self.db, "script", self.sid)),
-            "script copy": ("script", cardmenu.copy_to_group(self.db, "script", self.sid, "H")),
-            "pipeline clone": ("pipeline", cardmenu.clone(self.db, "pipeline", self.pid)),
-            "pipeline copy": ("pipeline",
-                              cardmenu.copy_to_group(self.db, "pipeline", self.pid, "H")),
-        }
-        for what, (kind, new_id) in made.items():
-            with self.subTest(what):
-                self.assertTrue(self.db.is_agent_exposed(kind, new_id))
+    def test_reopening_the_database_leaves_them_as_they_are(self):
+        self.tick_both()
+        self.assertEqual(self.ticked(ScriptDB(self.db.db_path)), ([self.sid], [self.pid]))
+
+    def test_clones_and_copies_start_unticked(self):
+        self.tick_both()
         self.db.clone_group("G", "G2")
-        self.assertTrue(all(self.db.is_agent_exposed("script", r[0])
-                            for r in self.db.list_all() if r[8] == "G2"))
-        self.assertTrue(all(self.db.is_agent_exposed("pipeline", p[0])
-                            for p in self.db.list_pipelines("G2")))
+        cardmenu.clone(self.db, "script", self.sid)
+        cardmenu.copy_to_group(self.db, "script", self.sid, "H")
+        cardmenu.clone(self.db, "pipeline", self.pid)
+        cardmenu.copy_to_group(self.db, "pipeline", self.pid, "H")
+        self.assertGreaterEqual(len(self.db.list_all()), 4)
+        self.assertEqual(len(self.db.list_pipelines("G") + self.db.list_pipelines("G2")
+                             + self.db.list_pipelines("H")), 4)
+        self.assertEqual(self.ticked(self.db), ([self.sid], [self.pid]))
 
-    def test_an_unexposed_item_stays_unexposed_when_copied(self):
-        new_id = cardmenu.copy_to_group(self.db, "script", self.sid, "H")
-        self.assertFalse(self.db.is_agent_exposed("script", new_id))
-
-    def test_an_import_never_grants_it(self):
-        self.db.set_agent_exposed("script", self.sid, True)
-        self.db.set_agent_exposed("pipeline", self.pid, True)
+    def test_an_import_is_unticked(self):
+        self.tick_both()
         path = Path(tempfile.mkdtemp()) / "g.json"
         self.db.export_to_file(str(path), "G")
         self.assertNotIn("agent_exposed", path.read_text(encoding="utf-8"))
         other = _make_db()
         other.import_from_file(str(path))
-        self.assertEqual(other.agent_exposed_ids("script"), set())
-        self.assertEqual(other.agent_exposed_ids("pipeline"), set())
+        self.assertEqual(len(other.list_all()), 1)
+        self.assertEqual(self.ticked(other), ([], []))
 
 
 class TestDeletePromptsNamePipelines(unittest.TestCase):
@@ -8512,12 +8524,12 @@ class TestScriptFormAdvanced(unittest.TestCase):
         form = scriptform.ScriptForm(
             interpreter="python", work_dir="/w",
             env_text="TOKEN=secret\n# a comment\nnot a variable\nB=2",
-            detached=True, agent_exposed=True, fail_on_text="boom\n\n",
+            detached=True, fail_on_text="boom\n\n",
             fail_on_common=True)
         self.assertEqual(
             scriptform.advanced_summary(form),
             "Interpreter · working folder · 2 environment variables · launcher · "
-            "available to agents · 1 failure pattern · common failure patterns")
+            "1 failure pattern · common failure patterns")
         self.assertTrue(scriptform.opens_advanced(form))
 
     def test_counts_are_singular_or_plural_and_the_first_is_capitalised(self):
@@ -8530,7 +8542,7 @@ class TestScriptFormAdvanced(unittest.TestCase):
     def test_each_advanced_field_alone_opens_it(self):
         for field, value in (("interpreter", "python"), ("work_dir", "/w"),
                              ("env_text", "A=1"), ("detached", True),
-                             ("agent_exposed", True), ("fail_on_text", "boom"),
+                             ("fail_on_text", "boom"),
                              ("fail_on_common", True)):
             with self.subTest(field=field):
                 self.assertTrue(scriptform.opens_advanced(
@@ -8543,12 +8555,6 @@ class TestScriptFormAdvanced(unittest.TestCase):
             with self.subTest(field=field):
                 self.assertFalse(scriptform.opens_advanced(
                     scriptform.ScriptForm(**{field: value})))
-
-    def test_agent_access_counts_only_where_agents_are_offered(self):
-        form = scriptform.ScriptForm(agent_exposed=True)
-        self.assertEqual(scriptform.advanced_summary(form, agents_offered=False),
-                         "Nothing set")
-        self.assertFalse(scriptform.opens_advanced(form, agents_offered=False))
 
     def test_the_header_marks_the_fold(self):
         self.assertEqual(scriptform.advanced_header(False), "▸  ADVANCED")
@@ -8568,8 +8574,7 @@ class TestScriptFormLoadSave(unittest.TestCase):
         form = scriptform.ScriptForm(
             name="n", path="/p.py", params="--x", interpreter="python",
             group="G", temp_param=True, detached=True, work_dir="/w",
-            env_text="A=1\nB=x=y", presets=[("--x", "--x"), ("fast", "--f")],
-            agent_exposed=True)
+            env_text="A=1\nB=x=y", presets=[("--x", "--x"), ("fast", "--f")])
         sid = scriptform.save_form(db, None, form)
         self.assertEqual(scriptform.load_form(db, sid), form)
         self.assertEqual(scriptform.save_form(db, sid, form), sid)
@@ -8593,16 +8598,6 @@ class TestScriptFormLoadSave(unittest.TestCase):
         self.assertEqual(scriptform.load_form(db, sid), form)
         scriptform.save_form(db, sid, scriptform.ScriptForm(name="n", path="/p.py"))
         self.assertEqual(db.failure_rules(sid), ([], False))
-
-    def test_agents_off_unless_ticked_and_untickable(self):
-        db = _make_db()
-        sid = scriptform.save_form(db, None, scriptform.ScriptForm(name="n", path="/p.py"))
-        self.assertFalse(db.is_agent_exposed("script", sid))
-        scriptform.save_form(db, sid, scriptform.ScriptForm(name="n", path="/p.py",
-                                                            agent_exposed=True))
-        self.assertTrue(db.is_agent_exposed("script", sid))
-        scriptform.save_form(db, sid, scriptform.ScriptForm(name="n", path="/p.py"))
-        self.assertFalse(db.is_agent_exposed("script", sid))
 
     def test_relative_field(self):
         base = os.path.join(os.sep, "base")
@@ -8963,30 +8958,21 @@ class TestReleaseZipChecks(unittest.TestCase):
         self.assertEqual(self.check("RYOS-windows.zip",
                                     ["RYOS.exe", "ryos-cli.exe",
                                      "lib/PySide6/Qt6Core.dll"]), [])
-        self.assertEqual(self.check("RYOS-windows-ai.zip",
-                                    ["RYOS.exe", "ryos-cli.exe", "lib/mcp/__init__.pyc",
-                                     "lib/PySide6/Qt6Core.dll"]), [])
-        self.assertEqual(self.check("RYOS-agent.zip",
-                                    ["ryos-cli.exe", "lib/mcp/__init__.pyc"]), [])
         self.assertEqual(self.check("RYOS-portable.zip",
                                     ["pyproject.toml", "run.bat", "install_uv.bat",
                                      "icon.ico", "ryos/__init__.py"]), [])
 
     def test_broken_downloads_fail(self):
         self.assertTrue(self.check("RYOS-windows.zip", ["RYOS.exe"]))
-        # The build without AI agents must not carry the SDK...
-        self.assertTrue(self.check("RYOS-windows.zip",
-                                   ["RYOS.exe", "ryos-cli.exe", "lib/mcp/x.pyc"]))
-        # ...and the one with them must.
-        self.assertTrue(self.check("RYOS-windows-ai.zip", ["RYOS.exe", "ryos-cli.exe"]))
-        self.assertTrue(self.check("RYOS-windows-ai.zip", ["RYOS.exe", "lib/mcp/x.pyc"]))
-        self.assertTrue(self.check("RYOS-agent.zip", ["ryos-cli.exe", "lib/mcp/x.pyc",
-                                                      "lib/PySide6/Qt6Core.dll"]))
-        self.assertTrue(self.check("RYOS-agent.zip", ["ryos-cli.exe", "RYOS.exe",
-                                                      "lib/mcp/x.pyc"]))
+        self.assertTrue(self.check("RYOS-windows.zip", ["ryos-cli.exe"]))
         self.assertTrue(self.check("RYOS-portable.zip",
                                    ["pyproject.toml", "run.bat", "install_uv.bat", "icon.ico",
                                     "ryos/__init__.py", "ryos/__pycache__/db.pyc"]))
+
+    def test_a_leftover_mcp_sdk_is_reported(self):
+        self.assertEqual(self.check("RYOS-windows.zip",
+                                    ["RYOS.exe", "ryos-cli.exe", "lib/mcp/__init__.pyc"]),
+                         ["the MCP SDK is in the build"])
 
     def test_each_frozen_zip_carries_the_release_key_and_no_test_mark(self):
         import marshal
@@ -9000,20 +8986,18 @@ class TestReleaseZipChecks(unittest.TestCase):
                 compile(text, "_build_info.py", "exec"))}
             return entries.__getitem__
 
-        good = reader(buildinfo.build_info_source("agent", "1a2b3c4",
+        good = reader(buildinfo.build_info_source("windows", "1a2b3c4",
                                                   buildinfo.RELEASE_PUBLIC_KEY))
         check = build_release.release_key_problems
-        for name in ("RYOS-windows.zip", "RYOS-windows-ai.zip", "RYOS-agent.zip"):
-            with self.subTest(name=name):
-                self.assertEqual(check(name, good), [])
-        self.assertEqual(check("RYOS-agent.zip",
-                               reader(buildinfo.build_info_source("agent", None, test_key))),
+        self.assertEqual(check("RYOS-windows.zip", good), [])
+        self.assertEqual(check("RYOS-windows.zip",
+                               reader(buildinfo.build_info_source("windows", None, test_key))),
                          ["it does not carry the release key"])
         self.assertEqual(
-            check("RYOS-agent.zip", reader(buildinfo.build_info_source(
-                "agent", None, test_key, test_updates=True))),
+            check("RYOS-windows.zip", reader(buildinfo.build_info_source(
+                "windows", None, test_key, test_updates=True))),
             ["it does not carry the release key", "it is a test build (TEST_UPDATES)"])
-        marked = reader(buildinfo.build_info_source("agent", None,
+        marked = reader(buildinfo.build_info_source("windows", None,
                                                     buildinfo.RELEASE_PUBLIC_KEY)
                         + "TEST_UPDATES = True\n")
         self.assertEqual(check("RYOS-windows.zip", marked),
@@ -9023,14 +9007,11 @@ class TestReleaseZipChecks(unittest.TestCase):
                           "cannot be checked"])
         self.assertEqual(check("RYOS-portable.zip", {}.__getitem__), [])
 
-    def test_the_build_without_agents_carries_no_cryptography(self):
+    def test_the_windows_build_carries_no_cryptography(self):
         good = ["RYOS.exe", "ryos-cli.exe", "lib/PySide6/Qt6Core.dll"]
         self.assertEqual(self.check("RYOS-windows.zip",
                                     good + ["lib/cryptography/__init__.pyc"]),
-                         ["cryptography is in the build without AI agents"])
-        self.assertEqual(self.check("RYOS-windows-ai.zip",
-                                    good + ["lib/mcp/__init__.pyc",
-                                            "lib/cryptography/__init__.pyc"]), [])
+                         ["cryptography is in the build"])
 
 
 def _build_release():
@@ -9214,19 +9195,15 @@ class TestReleaseChecksPython(unittest.TestCase):
                 z.writestr(dll, b"dll")
 
     def test_another_python_is_refused_and_the_right_one_named(self):
-        for name in ("RYOS-windows.zip", "RYOS-windows-ai.zip", "RYOS-agent.zip"):
-            with self.subTest(name=name):
-                for old in self.dist.iterdir():
-                    old.unlink()
-                self.frozen(name)
-                said = self.br.python_refusal(self.dist, magic=self.OTHER, running="3.14.5")
-                self.assertIsNotNone(said)
-                self.assertIn("3.13", said)
-                self.assertIn("3.14.5", said)
-                self.assertIn("uv run --python 3.13 python tests/release_check.py", said)
+        self.frozen("RYOS-windows.zip")
+        said = self.br.python_refusal(self.dist, magic=self.OTHER, running="3.14.5")
+        self.assertIsNotNone(said)
+        self.assertIn("3.13", said)
+        self.assertIn("3.14.5", said)
+        self.assertIn("uv run --python 3.13 python tests/release_check.py", said)
 
     def test_the_builds_python_is_accepted(self):
-        self.frozen("RYOS-agent.zip")
+        self.frozen("RYOS-windows.zip")
         self.assertIsNone(self.br.python_refusal(self.dist, magic=self.BUILT, running="3.13.5"))
 
     def test_no_zips_is_left_to_the_zips_case(self):
@@ -9237,7 +9214,7 @@ class TestReleaseChecksPython(unittest.TestCase):
         self.assertIsNone(self.br.python_refusal(self.dist, magic=self.OTHER, running="3.14.5"))
 
     def test_without_a_python_dll_it_says_another_python(self):
-        self.frozen("RYOS-agent.zip", dll=None)
+        self.frozen("RYOS-windows.zip", dll=None)
         said = self.br.python_refusal(self.dist, magic=self.OTHER, running="3.14.5")
         self.assertIn("another Python", said)
         self.assertIn("3.14.5", said)
@@ -9253,7 +9230,7 @@ class TestBuildInfo(unittest.TestCase):
             self.assertIsNone(buildinfo.release_key())
         for fake, want in (
                 (types.SimpleNamespace(VARIANT="windows", RELEASE_KEY=key), bytes.fromhex(key)),
-                (types.SimpleNamespace(VARIANT="agent", RELEASE_KEY=key), bytes.fromhex(key)),
+                (types.SimpleNamespace(VARIANT="agent", RELEASE_KEY=key), None),
                 (types.SimpleNamespace(VARIANT="windows"), None),
                 (types.SimpleNamespace(VARIANT="portable", RELEASE_KEY=key), None),
                 (types.SimpleNamespace(VARIANT="odd", RELEASE_KEY=key), None),
@@ -9270,7 +9247,7 @@ class TestBuildInfo(unittest.TestCase):
 
     def test_a_build_carries_the_release_key_the_project_publishes(self):
         from ryos import buildinfo
-        text = buildinfo.build_info_source("agent", "1a2b3c4", buildinfo.RELEASE_PUBLIC_KEY)
+        text = buildinfo.build_info_source("windows", "1a2b3c4", buildinfo.RELEASE_PUBLIC_KEY)
         namespace = {}
         exec(text, namespace)
         self.assertEqual(namespace["RELEASE_KEY"], buildinfo.RELEASE_PUBLIC_KEY)
@@ -9281,19 +9258,17 @@ class TestBuildInfo(unittest.TestCase):
         self.assertEqual(len(bytes.fromhex(buildinfo.RELEASE_PUBLIC_KEY)), 32)
         for bad in ("", "ab" * 31, "AB" * 32, "zz" * 32):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                buildinfo.build_info_source("agent", None, bad)
+                buildinfo.build_info_source("windows", None, bad)
 
     def test_test_updates_only_in_a_marked_build(self):
         from ryos import buildinfo
-        for which in ("windows", "windows-ai", "agent"):
-            fake = types.SimpleNamespace(VARIANT=which, TEST_UPDATES=True)
-            with self.subTest(which=which), \
-                    mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
-                self.assertTrue(buildinfo.test_updates())
-        for fake in (types.SimpleNamespace(VARIANT="agent"),
+        fake = types.SimpleNamespace(VARIANT="windows", TEST_UPDATES=True)
+        with mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
+            self.assertTrue(buildinfo.test_updates())
+        for fake in (types.SimpleNamespace(VARIANT="windows"),
                      types.SimpleNamespace(VARIANT="portable", TEST_UPDATES=True),
-                     types.SimpleNamespace(VARIANT="agent", TEST_UPDATES="1"),
-                     types.SimpleNamespace(VARIANT="agent", TEST_UPDATES=1)):
+                     types.SimpleNamespace(VARIANT="windows", TEST_UPDATES="1"),
+                     types.SimpleNamespace(VARIANT="windows", TEST_UPDATES=1)):
             with self.subTest(fake=fake), \
                     mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
                 self.assertFalse(buildinfo.test_updates())
@@ -9302,8 +9277,8 @@ class TestBuildInfo(unittest.TestCase):
 
     def test_the_test_releases_source_needs_the_mark_and_loopback(self):
         from ryos import buildinfo
-        marked = types.SimpleNamespace(VARIANT="agent", TEST_UPDATES=True)
-        unmarked = types.SimpleNamespace(VARIANT="agent")
+        marked = types.SimpleNamespace(VARIANT="windows", TEST_UPDATES=True)
+        unmarked = types.SimpleNamespace(VARIANT="windows")
         good = "http://127.0.0.1:8123/releases"
 
         def source(fake, url):
@@ -9330,17 +9305,17 @@ class TestBuildInfo(unittest.TestCase):
         test_key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
         for key in (buildinfo.RELEASE_PUBLIC_KEY, None):
             with self.subTest(key=key), self.assertRaises(ValueError):
-                buildinfo.build_info_source("agent", "1a2b3c4", key, test_updates=True)
-        text = buildinfo.build_info_source("agent", "1a2b3c4", test_key, test_updates=True)
+                buildinfo.build_info_source("windows", "1a2b3c4", key, test_updates=True)
+        text = buildinfo.build_info_source("windows", "1a2b3c4", test_key, test_updates=True)
         self.assertIn("TEST_UPDATES = True", text)
         namespace: dict = {}
         exec(text, namespace)
         self.assertIs(namespace["TEST_UPDATES"], True)
         self.assertEqual(namespace["RELEASE_KEY"], test_key)
         self.assertNotIn("TEST_UPDATES",
-                         buildinfo.build_info_source("agent", "1a2b3c4", test_key))
+                         buildinfo.build_info_source("windows", "1a2b3c4", test_key))
         self.assertNotIn("TEST_UPDATES", buildinfo.build_info_source(
-            "agent", "1a2b3c4", buildinfo.RELEASE_PUBLIC_KEY))
+            "windows", "1a2b3c4", buildinfo.RELEASE_PUBLIC_KEY))
 
     def test_setup_never_marks_a_test_build(self):
         source = (Path(__file__).resolve().parents[1] / "setup_cxfreeze.py").read_text(
@@ -9362,31 +9337,22 @@ class TestBuildInfo(unittest.TestCase):
 
     def test_a_builds_file_names_its_variant(self):
         from ryos import buildinfo
-        for which, word, zipname in (
-                (buildinfo.WINDOWS, "Windows build", "RYOS-windows.zip"),
-                (buildinfo.WINDOWS_AI, "Windows build with AI agents", "RYOS-windows-ai.zip"),
-                (buildinfo.AGENT, "RYOS Agent", "RYOS-agent.zip")):
-            fake = types.SimpleNamespace(VARIANT=which)
-            with self.subTest(which=which), \
-                    mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
-                self.assertEqual(buildinfo.variant(), which)
-                self.assertEqual(buildinfo.describe(), word)
-                self.assertEqual(buildinfo.download_name(), zipname)
         with mock.patch.dict(sys.modules,
-                             {"ryos._build_info": types.SimpleNamespace(VARIANT="odd")}):
-            self.assertEqual(buildinfo.variant(), buildinfo.PORTABLE)
+                             {"ryos._build_info": types.SimpleNamespace(VARIANT="windows")}):
+            self.assertEqual(buildinfo.variant(), buildinfo.WINDOWS)
+            self.assertEqual(buildinfo.describe(), "Windows build")
+            self.assertEqual(buildinfo.download_name(), "RYOS-windows.zip")
+        for unknown in ("odd", "windows-ai", "agent"):
+            fake = types.SimpleNamespace(VARIANT=unknown)
+            with self.subTest(unknown=unknown), \
+                    mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
+                self.assertEqual(buildinfo.variant(), buildinfo.PORTABLE)
 
-    def test_which_builds_carry_mcp_and_offer_agents(self):
+    def test_each_download_has_its_folder_and_zip(self):
         from ryos import buildinfo
-        self.assertEqual({v for v in buildinfo.BUILD_FOLDERS if buildinfo.bundles_mcp(v)},
-                         {buildinfo.WINDOWS_AI, buildinfo.AGENT})
-        self.assertFalse(buildinfo.agents_offered(buildinfo.WINDOWS))
-        for which in (buildinfo.WINDOWS_AI, buildinfo.AGENT, buildinfo.PORTABLE):
-            self.assertTrue(buildinfo.agents_offered(which), which)
-        # Every frozen variant has its own folder, and every variant its zip.
-        self.assertEqual(len(set(buildinfo.BUILD_FOLDERS.values())), 3)
-        self.assertEqual(set(buildinfo.DOWNLOADS),
-                         {*buildinfo.BUILD_FOLDERS, buildinfo.PORTABLE})
+        self.assertEqual(buildinfo.BUILD_FOLDERS, {"windows": "dist/cxfreeze"})
+        self.assertEqual(buildinfo.DOWNLOADS, {"windows": "RYOS-windows.zip",
+                                               "portable": "RYOS-portable.zip"})
 
     def test_frozen_builds_refuse_any_python_but_the_pinned_one(self):
         from ryos import buildinfo
@@ -9400,17 +9366,18 @@ class TestBuildInfo(unittest.TestCase):
     def test_the_file_a_build_writes(self):
         from ryos import buildinfo
         namespace: dict = {}
-        exec(buildinfo.build_info_source(buildinfo.AGENT), namespace)
-        self.assertEqual(namespace["VARIANT"], "agent")
+        exec(buildinfo.build_info_source(buildinfo.WINDOWS), namespace)
+        self.assertEqual(namespace["VARIANT"], "windows")
         self.assertNotIn("COMMIT", namespace)
         with_commit: dict = {}
-        exec(buildinfo.build_info_source(buildinfo.AGENT, "1a2b3c4-dirty"), with_commit)
+        exec(buildinfo.build_info_source(buildinfo.WINDOWS, "1a2b3c4-dirty"), with_commit)
         self.assertEqual(with_commit["COMMIT"], "1a2b3c4-dirty")
-        with self.assertRaises(ValueError):
-            buildinfo.build_info_source("other")
+        for unknown in ("other", "windows-ai", "agent"):
+            with self.subTest(unknown=unknown), self.assertRaises(ValueError):
+                buildinfo.build_info_source(unknown)
         for bad in ("x; y", "", "1a2b3c", "1A2B3C4"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                buildinfo.build_info_source(buildinfo.AGENT, bad)
+                buildinfo.build_info_source(buildinfo.WINDOWS, bad)
         # Never in the tree: the build removes it again.
         self.assertFalse((Path(__file__).resolve().parents[1] / "ryos" / "_build_info.py").exists())
 
@@ -9418,22 +9385,22 @@ class TestBuildInfo(unittest.TestCase):
         from ryos import bugreport
         env = dict(bugreport.environment("2.3.0", frozen=True, os_name="W", python="3",
                                          qt="6", theme="light", layout="normal",
-                                         build="RYOS Agent"))
-        self.assertEqual(env["RYOS"], "2.3.0 (RYOS Agent)")
+                                         build="Windows build"))
+        self.assertEqual(env["RYOS"], "2.3.0 (Windows build)")
 
     def test_a_build_names_its_commit(self):
         from ryos import buildinfo
-        fake = types.SimpleNamespace(VARIANT="windows-ai", COMMIT="1a2b3c4")
+        fake = types.SimpleNamespace(VARIANT="windows", COMMIT="1a2b3c4")
         with mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
             self.assertEqual(buildinfo.commit(), "1a2b3c4")
             self.assertEqual(buildinfo.describe_build(),
-                             "Windows build with AI agents, 1a2b3c4")
-            self.assertEqual(buildinfo.describe(), "Windows build with AI agents")
-        fake = types.SimpleNamespace(VARIANT="windows-ai", COMMIT="1a2b3c4-dirty")
+                             "Windows build, 1a2b3c4")
+            self.assertEqual(buildinfo.describe(), "Windows build")
+        fake = types.SimpleNamespace(VARIANT="windows", COMMIT="1a2b3c4-dirty")
         with mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
             self.assertEqual(buildinfo.commit(), "1a2b3c4-dirty")
             self.assertEqual(buildinfo.describe_build(),
-                             "Windows build with AI agents, 1a2b3c4-dirty")
+                             "Windows build, 1a2b3c4-dirty")
 
     def test_without_a_commit_the_words_are_todays(self):
         from ryos import buildinfo
@@ -9497,12 +9464,12 @@ class TestBuildInfo(unittest.TestCase):
 
     def test_the_bug_report_names_the_commit(self):
         from ryos import buildinfo, bugreport
-        fake = types.SimpleNamespace(VARIANT="windows-ai", COMMIT="1a2b3c4")
+        fake = types.SimpleNamespace(VARIANT="windows", COMMIT="1a2b3c4")
         with mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
             env = dict(bugreport.environment(
                 "2.3.1", frozen=True, os_name="W", python="3", qt="6",
                 theme="light", layout="normal", build=buildinfo.describe_build()))
-        self.assertEqual(env["RYOS"], "2.3.1 (Windows build with AI agents, 1a2b3c4)")
+        self.assertEqual(env["RYOS"], "2.3.1 (Windows build, 1a2b3c4)")
 
 
 class TestTrayPolicy(unittest.TestCase):
@@ -9730,103 +9697,6 @@ class TestSelectionTakesPipelines(unittest.TestCase):
                          ("Delete Selected", "Delete 1 script?"))
 
 
-class TestGroupExposure(unittest.TestCase):
-    """Turning a group, or a ticked set, into what "Available to agents" would
-    change -- the rule ``ryos-cli expose --group`` and the window share."""
-
-    def setUp(self):
-        import tempfile
-        from ryos import manage
-        self.manage = manage
-        self.tmp = Path(tempfile.mkdtemp())
-        self.db = ScriptDB(self.tmp / "t.db")
-        self.db.create_group("Tools")
-        self.db.create_group("Other")
-        self.backup = self.db.add("backup", "b.py", "", "", "Tools")
-        self.sync = self.db.add("sync", "s.py", "", "", "Tools")
-        self.elsewhere = self.db.add("away", "a.py", "", "", "Other")
-        self.loose = self.db.add("loose", "l.py", "", "", "")
-        self.ship = self.db.create_pipeline("ship", "Tools")
-
-    def test_group_members_scripts_then_pipelines(self):
-        refs = [(t.kind, t.ref) for t in self.manage.group_members(self.db, "Tools")]
-        self.assertEqual(refs, [("script", "Tools/backup"), ("script", "Tools/sync"),
-                                ("pipeline", "Tools/ship")])
-
-    def test_an_unknown_group_is_refused_naming_the_groups(self):
-        for name in ("Nope", "tools", "", "Ungrouped"):
-            with self.subTest(name):
-                with self.assertRaises(self.manage.ManageError) as cm:
-                    self.manage.group_members(self.db, name)
-                self.assertIn("The groups are: Tools, Other.", str(cm.exception))
-        bare = ScriptDB(self.tmp / "b.db")
-        with self.assertRaises(self.manage.ManageError) as cm:
-            self.manage.require_group(bare, "X")
-        self.assertEqual(str(cm.exception), "No group named 'X': there are no groups yet.")
-
-    def test_plan_splits_on_what_is_already_available(self):
-        self.db.set_agent_exposed("script", self.backup, True)
-        plan = self.manage.plan_exposure(
-            self.db, self.manage.group_members(self.db, "Tools"), True)
-        self.assertEqual([t.ref for t in plan.change], ["Tools/sync", "Tools/ship"])
-        self.assertEqual([t.ref for t in plan.unchanged], ["Tools/backup"])
-        off = self.manage.plan_exposure(
-            self.db, self.manage.group_members(self.db, "Tools"), False)
-        self.assertEqual([t.ref for t in off.change], ["Tools/backup"])
-        self.assertEqual(self.manage.apply_exposure(self.db, plan), 2)
-        self.assertEqual(self.db.agent_exposed_ids("script"), {self.backup, self.sync})
-        self.assertEqual(self.db.agent_exposed_ids("pipeline"), {self.ship})
-
-    def test_targets_of_skips_the_gone_and_the_repeated(self):
-        found = self.manage.targets_of(self.db, [
-            ("script", self.sync), ("script", self.sync), ("pipeline", self.ship),
-            ("script", 9999), ("pipeline", 9999), ("script", self.loose)])
-        self.assertEqual([(t.kind, t.ref) for t in found],
-                         [("script", "Tools/sync"), ("pipeline", "Tools/ship"),
-                          ("script", "loose")])
-
-    def test_wording(self):
-        m = self.manage
-        members = m.group_members(self.db, "Tools")
-        self.db.set_agent_exposed("script", self.backup, True)
-        self.db.set_agent_exposed("script", self.sync, True)
-        plan = m.plan_exposure(self.db, members, True)
-        self.assertEqual(m.named(plan.change), "Tools/ship (pipeline)")
-        self.assertEqual(m.exposure_question(plan),
-                         "Will make 1 available to agents: Tools/ship (pipeline). "
-                         "2 already are. Go ahead?")
-        self.assertEqual(m.exposure_done(plan, "Tools"),
-                         "Made 1 available to agents: Tools/ship (pipeline). "
-                         "2 already were.")
-        fresh = m.plan_exposure(self.db, [members[2]], True)
-        self.assertEqual(m.exposure_question(fresh),
-                         "Will make 1 available to agents: Tools/ship (pipeline). Go ahead?")
-        one_already = m.plan_exposure(self.db, [members[0], members[2]], True)
-        self.assertIn("1 already is.", m.exposure_question(one_already))
-        self.assertIn("1 already was.", m.exposure_done(one_already, "Tools"))
-        # Nothing new.
-        self.db.set_agent_exposed("pipeline", self.ship, True)
-        done = m.plan_exposure(self.db, members, True)
-        self.assertEqual(m.nothing_new(done, "Tools"),
-                         "All 3 in Tools are already available to agents.")
-        self.assertEqual(m.nothing_new(done, None),
-                         "All 3 selected are already available to agents.")
-        self.assertEqual(m.nothing_new(m.plan_exposure(self.db, members[:1], True), "Tools"),
-                         "Tools/backup is already available to agents.")
-        # Off.
-        off = m.plan_exposure(self.db, members, False)
-        self.assertEqual(m.exposure_done(off, "Tools"),
-                         "3 in Tools are no longer available to agents.")
-        self.assertEqual(m.exposure_done(off, None),
-                         "3 selected are no longer available to agents.")
-        m.apply_exposure(self.db, off)
-        again = m.plan_exposure(self.db, members, False)
-        self.assertEqual(m.nothing_new(again, "Tools"),
-                         "None in Tools was available to agents.")
-        self.assertEqual(m.empty_group("Tools"), "Tools has no scripts or pipelines yet.")
-        self.assertEqual(m.EXPOSE_TITLE, "Available to agents")
-
-
 class TestCardMenu(unittest.TestCase):
     """The right-click menus as data, and the actions behind them."""
 
@@ -9846,16 +9716,10 @@ class TestCardMenu(unittest.TestCase):
             None, cardmenu.DELETE])
         self.assertTrue(items[-1].danger)
 
-    def test_group_menu_offers_agents_only_where_offered(self):
-        plain = self.keys(cardmenu.group_menu())
-        self.assertNotIn(cardmenu.EXPOSE_GROUP, plain)
-        items = cardmenu.group_menu(agents=True)
-        keys = self.keys(items)
-        self.assertEqual(keys.index(cardmenu.EXPOSE_GROUP),
-                         keys.index(cardmenu.EXPORT_GROUP) + 1)
-        entry = self._entry(items, cardmenu.EXPOSE_GROUP)
-        self.assertEqual(entry.label, "Make all in this group available to agents…")
-        self.assertFalse(entry.danger)
+    def test_group_menu_order(self):
+        self.assertEqual(self.keys(cardmenu.group_menu()), [
+            cardmenu.RENAME_GROUP, cardmenu.PASTE, cardmenu.CLONE_GROUP,
+            cardmenu.BASE_DIR, cardmenu.EXPORT_GROUP, None, cardmenu.DELETE_GROUP])
 
     def test_pipeline_menu_leads_with_edit(self):
         items = cardmenu.pipeline_menu(favorite=False, color=None)
@@ -10167,29 +10031,6 @@ class TestApplyDrop(unittest.TestCase):
         self.assertIn("outside", apply_move(self.db, SCRIPT, self.ids[0], "V") or "")
         self.assertEqual(self.db.get(self.ids[0])[2], path)
 
-    def test_a_move_that_changes_the_file_withdraws_it_from_agents(self):
-        other = tempfile.mkdtemp()
-        Path(other, "a.py").write_text("", encoding="utf-8")
-        self.db.create_group("V", base_dir=other)
-        sid = self.ids[0]
-        pid = self.db.create_pipeline("ship", "G")
-        self.db.add_pipeline_step(pid, sid)
-        self.db.set_agent_exposed(SCRIPT, sid, True)
-        self.db.set_agent_exposed(PIPELINE, pid, True)
-        note = apply_move(self.db, SCRIPT, sid, "V") or ""
-        self.assertEqual(self.db.get(sid)[2], os.path.join(other, "a.py"))
-        self.assertFalse(self.db.is_agent_exposed(SCRIPT, sid))
-        self.assertFalse(self.db.is_agent_exposed(PIPELINE, pid))
-        self.assertIn("No longer available to agents", note)
-        self.assertIn("“a”", note)
-        self.assertIn("“ship”", note)
-
-    def test_a_move_that_keeps_the_file_keeps_it_for_agents(self):
-        self.db.create_group("Plain")
-        self.db.set_agent_exposed(SCRIPT, self.ids[0], True)
-        self.assertIsNone(apply_move(self.db, SCRIPT, self.ids[0], "Plain"))
-        self.assertTrue(self.db.is_agent_exposed(SCRIPT, self.ids[0]))
-
     def test_move_to_ungrouped_keeps_the_path(self):
         apply_move(self.db, SCRIPT, self.ids[0], "")
         self.assertEqual(self.db.get(self.ids[0])[2], os.path.join(self.base, "a.py"))
@@ -10407,7 +10248,6 @@ class TestMenusUseTheIconSet(unittest.TestCase):
                                       can_move_down=True) for f in (False, True)]
         menus += [cardmenu.pipeline_menu(favorite=f, color=None) for f in (False, True)]
         menus.append(cardmenu.group_menu())
-        menus.append(cardmenu.group_menu(agents=True))
         return [i for m in menus for i in m if i.key is not None]
 
     def test_every_entry_has_a_known_icon(self):
@@ -10908,23 +10748,14 @@ class TestBugReport(unittest.TestCase):
         self.assertIn("script paths and output", off)
         self.assertIn("Logging", off)
 
-    def test_log_lines_per_download(self):
-        from ryos import buildinfo, bugreport
-        want = {buildinfo.WINDOWS: ["ryos.log", "ryos-cli.log"],
-                buildinfo.WINDOWS_AI: ["ryos.log", "ryos-cli.log", "ryos-mcp.log"],
-                buildinfo.AGENT: ["ryos-cli.log", "ryos-mcp.log"],
-                buildinfo.PORTABLE: ["ryos.log", "ryos-cli.log", "ryos-mcp.log"]}
-        for which, names in want.items():
-            lines = bugreport.log_lines("C:/logs", which=which, window=True,
-                                        cli=True, mcp=True)
-            self.assertEqual(lines[0], "Logs: C:/logs", which)
-            self.assertEqual([ln.split()[0] for ln in lines[1:]], names, which)
-        lines = bugreport.log_lines("d", which=buildinfo.WINDOWS_AI, window=True,
-                                    cli=True, mcp=True)
+    def test_log_lines_name_who_writes_each(self):
+        from ryos import bugreport
+        lines = bugreport.log_lines("C:/logs", window=True, cli=True)
+        self.assertEqual(lines[0], "Logs: C:/logs")
+        self.assertEqual([ln.split()[0] for ln in lines[1:]], ["ryos.log", "ryos-cli.log"])
         self.assertIn("the window", lines[1])
-        self.assertIn("AI agents (ryos-cli mcp)", lines[3])
-        self.assertEqual(len({ln.index("the") if "the " in ln else ln.index("AI")
-                              for ln in lines[1:]}), 1)
+        self.assertEqual(len({ln.index("the") for ln in lines[1:]}), 1)
+        self.assertEqual(len(bugreport.log_lines("d", window=False, cli=True)), 2)
 
     def test_the_body_points_at_the_menu(self):
         from ryos import bugreport
@@ -10934,7 +10765,7 @@ class TestBugReport(unittest.TestCase):
 
     def test_every_log_lives_in_the_log_folder(self):
         from ryos import settings
-        for path in (settings.LOG_PATH, settings.CLI_LOG_PATH, settings.MCP_LOG_PATH):
+        for path in (settings.LOG_PATH, settings.CLI_LOG_PATH):
             self.assertEqual(path.parent, settings.LOG_DIR)
 
 
@@ -11276,36 +11107,6 @@ class TestCopyBetweenGroups(unittest.TestCase):
                           work_dir=os.path.join(self.src, "gone"))
         new = self.db.get(cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, sid, "B"))
         self.assertEqual((new[2], new[8]), (path, os.path.join(self.src, "gone")))
-
-    def test_agents_lose_a_copy_that_runs_another_file(self):
-        self._bases()
-        self._touch(self.dst, "x.py")
-        moved = self.db.add("moved", os.path.join(self.src, "x.py"), "", "python", "A")
-        kept = self.db.add("kept", os.path.join(self.src, "y.py"), "", "python", "A")
-        for sid in (moved, kept):
-            self.db.set_agent_exposed("script", sid, True)
-        # x.py follows into B's folder: a file nobody made available.
-        new = cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, moved, "B")
-        self.assertFalse(self.db.is_agent_exposed("script", new))
-        # y.py has no twin in B, so the copy runs the same file: still available.
-        new = cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, kept, "B")
-        self.assertTrue(self.db.is_agent_exposed("script", new))
-        self.assertIn("No longer available to agents",
-                      cardmenu.copied_status("script", "moved", "B", ["moved"]))
-        self.assertNotIn("agents", cardmenu.copied_status("script", "kept", "B"))
-
-    def test_agents_lose_a_pipeline_copy_whose_steps_run_other_files(self):
-        self._bases()
-        self._touch(self.dst, "x.py")
-        sid = self.db.add("x", os.path.join(self.src, "x.py"), "", "python", "A")
-        pid = self.db.create_pipeline("ship", "A")
-        self.db.add_pipeline_step(pid, sid)
-        self.db.set_agent_exposed("pipeline", pid, True)
-        new_pid = cardmenu.copy_to_group(self.db, cardmenu.PIPELINE, pid, "B")
-        self.assertFalse(self.db.is_agent_exposed("pipeline", new_pid))
-        # Into its own group nothing changes, so it stays available.
-        same = cardmenu.copy_to_group(self.db, cardmenu.PIPELINE, pid, "A")
-        self.assertTrue(self.db.is_agent_exposed("pipeline", same))
 
     def test_repointed_edges(self):
         w, v = os.path.join(os.sep, "w"), os.path.join(os.sep, "v")

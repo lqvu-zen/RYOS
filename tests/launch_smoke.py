@@ -25,17 +25,17 @@ pass.
 Then the command line, in the same throwaway folder: `--version`, `list
 --json` and a real `run --json` of a one-line script -- through ryos-cli.exe
 beside a built RYOS.exe (a build without one fails), or `python -m ryos`.
+Last, `mcp`, which 2.4 removed: exit 125, the reason on stderr and nothing on
+stdout, so an agent still set up to start it fails with words.
 """
 
 import argparse
 import json
 import os
-import queue
 import re
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from pathlib import Path
 
@@ -102,189 +102,13 @@ def _check_cli(cli: list, env: dict, data: Path, problems: list) -> str:
             "list, run")
 
 
-class McpClient:
-    """`ryos-cli.exe mcp` spoken to as the protocol's newline-delimited
-    JSON-RPC -- no SDK needed here. tests/release_check.py drives it too."""
-
-    def __init__(self, exe_cmd: list, env: dict):
-        # stderr to a file: a pipe nobody reads fills and stalls the server.
-        self._stderr = tempfile.TemporaryFile()
-        self.proc = subprocess.Popen(exe_cmd, cwd=str(ROOT), env=env, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=self._stderr,
-                                     text=True, encoding="utf-8", errors="replace")
-        self._next_id = 0
-        # readline() blocks; a reader thread lets answer() keep its timeout.
-        self._lines: queue.Queue = queue.Queue()
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self) -> None:
-        for line in self.proc.stdout:
-            self._lines.put(line)
-        self._lines.put(None)
-
-    def stderr_text(self) -> str:
-        self._stderr.seek(0)
-        return self._stderr.read().decode("utf-8", errors="replace")
-
-    def send(self, message: dict) -> None:
-        self.proc.stdin.write(json.dumps(message) + "\n")
-        self.proc.stdin.flush()
-
-    def answer(self, want_id, timeout: float = 60) -> dict:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            try:
-                line = self._lines.get(timeout=max(0.0, deadline - time.time()))
-            except queue.Empty:
-                break
-            if line is None:
-                break
-            try:
-                got = json.loads(line)
-            except ValueError:
-                continue
-            if got.get("id") == want_id:
-                return got
-        return {}
-
-    def request(self, method: str, params: dict | None = None, timeout: float = 60) -> dict:
-        self._next_id += 1
-        message = {"jsonrpc": "2.0", "id": self._next_id, "method": method}
-        if params is not None:
-            message["params"] = params
-        self.send(message)
-        return self.answer(self._next_id, timeout)
-
-    def initialize(self) -> dict:
-        got = self.request("initialize", {
-            "protocolVersion": "2025-06-18", "capabilities": {},
-            "clientInfo": {"name": "launch-smoke", "version": "1"}})
-        self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        return got
-
-    def tools(self) -> list:
-        got = self.request("tools/list")
-        return sorted(t["name"] for t in got.get("result", {}).get("tools", []))
-
-    def call(self, tool: str, args: dict | None = None, timeout: float = 60):
-        """(the tool's result, is_error): structuredContent when the server
-        sends it (a list comes wrapped as {"result": [...]}), else the JSON
-        -- or the plain text -- of its first content block."""
-        got = self.request("tools/call", {"name": tool, "arguments": args or {}}, timeout)
-        result = got.get("result", {})
-        is_error = bool(result.get("isError")) or "error" in got or not got
-        data = result.get("structuredContent")
-        if isinstance(data, dict) and set(data) == {"result"}:
-            data = data["result"]
-        if data is None:
-            content = result.get("content") or [{}]
-            text = content[0].get("text", "") if content else ""
-            try:
-                data = json.loads(text)
-            except ValueError:
-                data = text or got.get("error", {}).get("message", "")
-        return data, is_error
-
-    def close(self, timeout: float = 15) -> bool:
-        """Close stdin; True when the server then exited on its own."""
-        try:
-            self.proc.stdin.close()
-        except OSError:
-            pass
-        try:
-            self.proc.wait(timeout=timeout)
-            return True
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait(timeout=15)
-            return False
-
-
-def _check_mcp(exe: Path, env: dict, data: Path, problems: list) -> str:
-    """`ryos-cli.exe mcp` from a build: initialize, the tool list and
-    list_scripts, spoken as the protocol's newline-delimited JSON-RPC -- no
-    SDK needed here, and none on the machine but the one inside the exe."""
-    sys.path.insert(0, str(ROOT))
-    from ryos.db import ScriptDB
-    db = ScriptDB(data / "scripts.db")
-    hello = next((r[0] for r in db.list_all() if r[1] == "hello"), None)
-    if hello is not None:
-        db.set_agent_exposed("script", hello, True)
-    client = McpClient([str(exe), "mcp"], env)
-    answers = {}
-    try:
-        answers["init"] = client.initialize()
-        answers["tools"] = client.request("tools/list")
-        answers["list"] = client.request("tools/call",
-                                         {"name": "list_scripts", "arguments": {}})
-    finally:
-        client.close()
-    info = answers["init"].get("result", {}).get("serverInfo", {})
-    tools = sorted(t["name"] for t in answers["tools"].get("result", {}).get("tools", []))
-    listed = json.dumps(answers["list"].get("result", {}))
-    if info.get("name") != "RYOS" or info.get("version") != _source_version():
-        problems.append(f"ryos-cli mcp did not start as RYOS {_source_version()}: "
-                        f"{answers['init']!r} {client.stderr_text()[-500:]!r}")
-    elif "run_script" not in tools or "Smoke/hello" not in listed:
-        problems.append(f"ryos-cli mcp tools {tools}, list_scripts {listed[:200]}")
-    return f"  [ok] MCP from {exe.name} mcp: initialize, {len(tools)} tools, list_scripts"
-
-
-def _check_mcp_or_its_absence(exe: Path, env: dict, data: Path, problems: list) -> str:
-    """The Windows build with AI agents talks MCP; the one without says it
-    has no MCP server and exits 125 (RYOS refused)."""
-    version = subprocess.run([str(exe), "--version"], env=env, capture_output=True,
-                             text=True, timeout=60).stdout
-    if "with AI agents" in version:
-        return _check_mcp(exe, env, data, problems)
-    got = subprocess.run([str(exe), "mcp"], env=env, capture_output=True, text=True,
-                         timeout=60, stdin=subprocess.DEVNULL)
-    if got.returncode != 125 or "isn't included in this download" not in got.stderr:
-        problems.append(f"ryos-cli mcp in the build without AI agents gave exit "
-                        f"{got.returncode}: {got.stderr[-300:]!r}")
-    return f"  [ok] {exe.name} mcp: not in this download, exit 125 (no MCP server here)"
-
-
-def _agent_smoke(exe: Path) -> int:
-    """RYOS Agent: ryos-cli.exe on its own -- it says so, carries no Qt and no
-    window, and its command line and MCP server work against a throwaway
-    folder."""
-    real = Path(os.environ.get("APPDATA") or Path.home() / ".local" / "share") / "RYOS"
-    before = _snapshot(real)
-    tmp = Path(tempfile.mkdtemp(prefix="ryos-agent-"))
-    data = tmp / "RYOS"
-    data.mkdir()
-    env = dict(os.environ, APPDATA=str(tmp), LOCALAPPDATA=str(tmp / "local"),
-               RYOS_NO_REGISTRY="1", RYOS_NO_TOASTS="1")
-    print(f"RYOS agent smoke: {exe}\n  (data in {data}; registry writes off)")
-    problems: list = []
-    version = subprocess.run([str(exe), "--version"], env=env, capture_output=True,
-                             text=True, timeout=60).stdout.strip()
-    # A build names its commit after the words; the smoke does not compare it
-    # with HEAD (the release review does).
-    if not re.fullmatch(rf"RYOS {re.escape(_source_version())} "
-                        r"\(RYOS Agent(, [0-9a-f]{7,40}(-dirty)?)?\)", version):
-        problems.append(f"--version said {version!r}, not RYOS {_source_version()} "
-                        "(RYOS Agent[, <commit>])")
-    qt = [p.name for p in exe.parent.rglob("*")
-          if p.name.lower().startswith(("qt6", "pyside6", "shiboken6"))]
-    if qt:
-        problems.append(f"the agent build carries Qt: {sorted(set(qt))[:5]}")
-    if (exe.parent / "RYOS.exe").exists() or (exe.parent / "lib" / "ryos" / "qtui").exists():
-        problems.append("the agent build carries the window")
-    report = _check_cli([str(exe)], env, data, problems)
-    if not problems:
-        report += "\n" + _check_mcp(exe, env, data, problems)
-    if _snapshot(real) != before:
-        problems.append("the real RYOS folder changed")
-    if problems:
-        print("\n".join(f"  PROBLEM: {p}" for p in problems))
-        print("\nRYOS agent smoke FAILED")
-        return 1
-    print(f"  [ok] {version}: no Qt, no window; the real RYOS folder is unchanged")
-    print(report)
-    print("\nRYOS agent smoke PASSED")
-    return 0
+def _check_mcp_removed(cli: list, env: dict, problems: list) -> str:
+    got = run_bounded([*cli, "mcp"], cwd=str(ROOT), env=env,
+                      stdin=subprocess.DEVNULL, timeout=60)
+    if got.returncode != 125 or "MCP was removed" not in got.stderr or got.stdout:
+        problems.append(f"the CLI's mcp gave exit {got.returncode}, not 125 with its reason: "
+                        f"{got.stdout[-300:]!r} {got.stderr[-300:]!r}")
+    return "  [ok] mcp: removed, exit 125, nothing on stdout"
 
 
 def kill_tree(proc) -> None:
@@ -366,11 +190,7 @@ def main() -> int:
     parser.add_argument("--exe", help="a built RYOS.exe to launch instead of source")
     parser.add_argument("--visible", action="store_true",
                         help="show the window (on a second screen when there is one)")
-    parser.add_argument("--cli-only", metavar="RYOS-CLI-EXE",
-                        help="RYOS Agent: check a ryos-cli.exe built without the window")
     args = parser.parse_args()
-    if args.cli_only:
-        return _agent_smoke(Path(args.cli_only).resolve())
 
     real = Path(os.environ.get("APPDATA") or Path.home() / ".local" / "share") / "RYOS"
     before = _snapshot(real)
@@ -399,16 +219,15 @@ def main() -> int:
     problems, _log_text, output = launch_window(cmd, data, env)
 
     cli_report = ""
+    cli = [sys.executable, "-m", "ryos"]
     if args.exe:
         cli_exe = Path(args.exe).resolve().parent / "ryos-cli.exe"
-        if cli_exe.exists():
-            cli_report = _check_cli([str(cli_exe)], env, data, problems)
-            if not problems:
-                cli_report += "\n" + _check_mcp_or_its_absence(cli_exe, env, data, problems)
-        else:
+        cli = [str(cli_exe)] if cli_exe.exists() else []
+        if not cli:
             problems.append(f"the build has no {cli_exe.name} beside RYOS.exe")
-    else:
-        cli_report = _check_cli([sys.executable, "-m", "ryos"], env, data, problems)
+    if cli:
+        cli_report = _check_cli(cli, env, data, problems)
+        cli_report += "\n" + _check_mcp_removed(cli, env, problems)
 
     after = _snapshot(real)
     if after != before:

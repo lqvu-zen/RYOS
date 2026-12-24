@@ -148,7 +148,7 @@ Don't change code.
 
 **Run the release check** (coding tab):
 ```
-Build all four zips and run tests/release_check.py. Report pass or fail per
+Build both zips and run tests/release_check.py. Report pass or fail per
 check. Fix nothing yet.
 ```
 
@@ -157,12 +157,6 @@ check. Fix nothing yet.
 Run devflow-release:tester on the {vX.Y.Z-rcN} zips in dist/: every change since
 {last tag}, both layouts, each relevant download. Report PASS or FAIL per
 flow, with screenshots for failures.
-```
-
-**Your own clean-machine MCP check** against real Claude Desktop and Claude Code, which `release_check.py`'s plain JSON-RPC can't show: follow `docs/MCP_CLEAN_TEST.md` (Command Prompt, not PowerShell; a throwaway `APPDATA`). Or ask a secretary session:
-```
-Walk me through the clean-machine MCP test for {vX.Y.Z-rcN} on my PC, step
-by step, using a throwaway data folder under D:\Work\RYOS-test.
 ```
 
 **Report what you found while using a release candidate** (secretary tab):
@@ -237,7 +231,7 @@ in the same commit once I agree.
 
 **Dependency updates:**
 ```
-Check for newer PySide6, cx_Freeze and mcp versions. Tell me what changed
+Check for newer PySide6 and cx_Freeze versions. Tell me what changed
 that matters to RYOS and the risk of upgrading. Upgrade only what I approve,
 with the full test suite and a release_check.py run.
 ```

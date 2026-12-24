@@ -108,9 +108,6 @@ def rollback_question(version: str) -> str:
 
 def blocker_words(blockers: list[Process], install: Path | str) -> str:
     first = blockers[0]
-    if first.name.casefold() == swap.CLI_EXE.casefold():
-        return (f"{swap.CLI_EXE} (process {first.pid}) is running from {install}, most "
-                "likely an AI agent's MCP server, which stays open while the agent runs.")
     if first.name.casefold() == swap.WINDOW_EXE.casefold():
         return f"RYOS is open (process {first.pid}) from {install}."
     return f"{first.name} (process {first.pid}) is running from {install}."
@@ -124,7 +121,7 @@ def _blocked(kind: str, where: str, blockers: list[Process], install) -> str:
             return (f"RYOS is open (process {first.pid}): use Restart to update in its "
                     "window, or quit it, then run `ryos-cli update` again.")
         again = "update --rollback" if kind == ROLLBACK else "update"
-        return f"{words} Close the agent and run `ryos-cli {again}` again."
+        return f"{words} Let it finish or close it, then run `ryos-cli {again}` again."
     if kind == ROLLBACK:
         return f"{words} RYOS cannot roll back while it runs: close it, then try again."
     return f"{words} RYOS cannot update while it runs. Update the next time RYOS starts?"

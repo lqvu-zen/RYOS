@@ -21,20 +21,20 @@ How a frozen RYOS finds its own download's next release, downloads and checks it
 - **Every file-system and process effect is a field of [`Effects`](../../ryos/swap.py).** That is what lets `tests/test_swap.py` inject a crash at every effect call; a direct `os.rename` or `subprocess` call in `swap.py` escapes those tests.
 - **RYOS never stops a run to update.** `decide` returns BUSY while runs are going, and DUE when a schedule is due within its window.
 - **Test builds are marked, shipped builds refuse the mark.** Only a build `release_check.py` makes from a copy carries `TEST_UPDATES` beside the RFC 8032 test key, and only there does [`test_releases_api`](../../ryos/buildinfo.py) read `RYOS_TEST_RELEASES_API` (127.0.0.1). `build_release.py` refuses a zip carrying the mark or lacking the release key.
-- **Variant IDs and zip names are fixed.** Each build's update looks for its own zip by name; renaming one strands every installed copy.
+- **Variant IDs and zip names are fixed.** Each build's update looks for its own zip by name; renaming one strands every installed copy. `windows` and `portable` keep theirs; `windows-ai` and `agent` were dropped with MCP in 2.4, so a copy of either finds no zip in a later release and its data moves by downloading `RYOS-windows.zip` by hand. Their IDs are never reused.
 - **There is no signing code in RYOS.** Signing is `tools/sign_release.py`, run by the maintainer only; Claude never signs or reads the key.
 
 ## Recipe
 
 **A new verdict in `decide`:** add the constant and its words beside [`decide`](../../ryos/selfupdate.py), place it in the order (the order is the behaviour), show it in the window's banner (`_show_update_state` in `ryos/qtui/shell.py`) and in `ryos-cli update`, and add cases to `tests/test_selfupdate.py`, `tests/test_cli.py::TestUpdate` and `qt_smoke::check_restart_to_update`, with a row in `docs/BEHAVIOUR.md` §17.
 
-**A new download variant:** add it to `buildinfo` ([`DOWNLOADS`](../../ryos/buildinfo.py), what it bundles), to `setup_cxfreeze.py`, `build_release.py` (`problems_in`, `release_key_problems`) and the lineup in `.claude/devflow.md`'s **Release**, and teach [`zip_manifest`](../../ryos/swap.py) which programs it must hold. Add its self-update case to `tests/release_check.py`.
+**A new download variant:** add it to `buildinfo` ([`DOWNLOADS`](../../ryos/buildinfo.py)), to `setup_cxfreeze.py`, `build_release.py` (`problems_in`, `release_key_problems`) and the lineup in `.claude/devflow.md`'s **Release**, and teach [`zip_manifest`](../../ryos/swap.py) which programs it must hold. Add its self-update case to `tests/release_check.py`.
 
 ## Gotchas
 
 - **Every rebuild changes `SHA256SUMS.txt`**, so it is signed again, and the release stamp (`dist/release_check.passed`) binds that file's hash: a rebuild after the gate means the gate again.
 - **Windows renames fail while a file is held open.** The swap retries a rename for about a minute; a test that holds a file open (`release_check`) proves the old build stays whole.
-- **An AI agent's `ryos-cli.exe mcp` runs from the install.** `running_from` lists it as a blocker; forgetting it swaps a folder under a live process.
+- **A `ryos-cli.exe` still running from the install** (a long `run` from a terminal or Task Scheduler) holds its files. `running_from` lists it as a blocker; forgetting it swaps a folder under a live process.
 - **A rollback across a raised schema** (`compatible_from`) gives an old build a database it cannot read; `decide` warns rather than refuses.
 
 ## Flagged / unverified

@@ -78,17 +78,16 @@ class TestDecide(unittest.TestCase):
         self.assertIn(problem, d.text)
         self.assertIn(_RELEASES_PAGE, d.text)
 
-    def test_blocked_by_an_agents_mcp_server(self):
+    def test_blocked_by_a_ryos_cli_still_running(self):
         held = [Process(4321, "ryos-cli.exe")]
         d = self.decide(blockers=held)
         self.assertEqual(d.verdict, selfupdate.BLOCKED)
-        for words in ("ryos-cli.exe (process 4321)", str(self.install), "MCP server",
+        for words in (f"ryos-cli.exe (process 4321) is running from {self.install}.",
                       "Update the next time RYOS starts?"):
             self.assertIn(words, d.text)
         d = self.decide(blockers=held, where=selfupdate.CLI)
         self.assertIn("process 4321", d.text)
-        self.assertIn("MCP server", d.text)
-        self.assertIn("Close the agent and run `ryos-cli update` again.", d.text)
+        self.assertIn("Let it finish or close it, then run `ryos-cli update` again.", d.text)
         d = self.decide(selfupdate.ROLLBACK, blockers=held)
         self.assertNotIn("next time", d.text)
         self.assertIn("close it", d.text)

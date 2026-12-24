@@ -47,8 +47,7 @@ WAIT_SECONDS = 120.0
 
 WINDOW_EXE = "RYOS.exe"
 CLI_EXE = "ryos-cli.exe"
-_NEEDS = {"windows": (WINDOW_EXE, CLI_EXE), "windows-ai": (WINDOW_EXE, CLI_EXE),
-          "agent": (CLI_EXE,)}
+_NEEDS = {"windows": (WINDOW_EXE, CLI_EXE)}
 
 _PRE_SWAP = {UPDATE: ("prepare", "extract", "check"), ROLLBACK: ("prepare",)}
 _STATES = {UPDATE: {"prepare", "extract", "check", "swap", "verify", "restart",
@@ -56,8 +55,7 @@ _STATES = {UPDATE: {"prepare", "extract", "check", "swap", "verify", "restart",
            ROLLBACK: {"prepare", "swap", "verify", "restart", "settle",
                       "unswap", DONE, UNDONE}}
 
-BLAMES = ("RYOS or ryos-cli (an agent's MCP server) may still be running, "
-          "or antivirus may be scanning it")
+BLAMES = "RYOS or ryos-cli may still be running, or antivirus may be scanning it"
 IN_PROGRESS = "Another update or roll back of RYOS is in progress."
 NOT_EXITED = "not-exited"
 

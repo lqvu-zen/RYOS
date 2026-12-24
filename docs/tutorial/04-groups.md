@@ -18,7 +18,7 @@ A script whose file, or working folder, is somewhere else gets an **OUTSIDE FOLD
 
 Right-click a group's pill:
 
-![The menu on the Tools pill with a script copied: Rename…, Paste "Say hello" (Ctrl+V), Clone group, Base folder…, Export group…, Make all in this group available to agents… and Delete group](images/04-group-menu.png)
+![The menu on the Tools pill with a script copied: Rename…, Paste "Say hello" (Ctrl+V), Clone group, Base folder…, Export group… and Delete group](images/04-group-menu.png)
 
 | Entry | What it does |
 | --- | --- |
@@ -27,7 +27,6 @@ Right-click a group's pill:
 | **Clone group** | Copy the group with all its scripts and pipelines. |
 | **Base folder…** | Set or change the group's folder (clicking the folder in the status bar does the same). |
 | **Export group…** | Save just this group to a file. See [Import and export](10-import-export.md). |
-| **Make all in this group available to agents…** | Let an AI agent run everything now in the group, after showing what would change. Only in downloads with AI agents. See [The command line and AI agents](13-command-line-and-agents.md). |
 | **Delete group** | Remove the group and what's in it, after asking. |
 
 Drag a pill left or right to change the order of your groups.

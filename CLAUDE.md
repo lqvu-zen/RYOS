@@ -17,21 +17,19 @@ Apart from PySide6, everything is from the standard library (sqlite3, subprocess
 ## Building the Executable
 
 ```bash
-uv run --python 3.14 --extra mcp --with cx_Freeze python setup_cxfreeze.py build_exe
+uv run --python 3.14 --with cx_Freeze python setup_cxfreeze.py build_exe
 # or double-click build.bat / build_cxfreeze.bat
 ```
 
 Output: `dist/cxfreeze/` folder containing `RYOS.exe` (the window), `ryos-cli.exe` (the command line, built with the console base -- `RYOS.exe` has no stdout) and required DLLs (`setup_cxfreeze.py` leaves out the Qt libraries and plugin folders RYOS does not use, Qt's translations, and Tcl/Tk). Distribute the whole folder (or zip it). cx_Freeze is the only supported packager.
 
-`RYOS_VARIANT` picks the download (`ryos/buildinfo.py`): `windows` (the default) has **no MCP server** -- the SDK is excluded even when installed, `ryos-cli mcp` exits 125 saying so, and the "Available to agents" checkbox is hidden (its database column untouched); `windows-ai` builds into `dist/cxfreeze-ai/` with the MCP server inside `ryos-cli.exe` (the SDK adds about 28 MB, most of it `cryptography` and `pydantic_core`, both imported when the server starts; `setup_cxfreeze.py` refuses to build it without the `mcp` extra); `agent` is below. The variant IDs and zip names are fixed: each build's update notice names its own zip.
+There is one frozen download, `windows` (`ryos/buildinfo.py`); `RYOS_VARIANT` accepts only that ID. `windows` and `portable` and their zip names are fixed: each build's update notice names its own zip. `windows-ai` and `agent` were dropped with MCP in 2.4.
 
-Every download at once, as a release needs them: `uv run --python 3.14 --extra mcp --with cx_Freeze python build_release.py` builds the three frozen variants, writes `RYOS-windows.zip`, `RYOS-windows-ai.zip`, `RYOS-agent.zip`, `RYOS-portable.zip` and `SHA256SUMS.txt` to `dist/`, and checks what each zip must and must not hold.
+Both downloads at once, as a release needs them: `uv run --python 3.14 --with cx_Freeze python build_release.py` builds the frozen one, writes `RYOS-windows.zip`, `RYOS-portable.zip` and `SHA256SUMS.txt` to `dist/`, and checks what each zip must and must not hold.
 
-RYOS Agent, `ryos-cli.exe` alone without the window or Qt (about 48 MB): `RYOS_VARIANT=agent uv run --python 3.14 --extra mcp --with cx_Freeze python setup_cxfreeze.py build_exe` builds it in `dist/cxfreeze-agent/`, and `uv run python tests/launch_smoke.py --cli-only dist/cxfreeze-agent/ryos-cli.exe` checks it: it says it is RYOS Agent, carries no Qt and no window, and its command line and MCP server work against a throwaway folder.
+To check a build starts without touching your own data: `uv run python tests/launch_smoke.py --exe dist/cxfreeze/RYOS.exe` (a throwaway data folder, no registry writes, no toasts, no window; `--visible` shows it on a second screen). It then runs the command line in the same folder -- `ryos-cli.exe` beside a built `RYOS.exe`, which must be there, or `python -m ryos` -- with `--version`, `list` and a real `run`, and checks `mcp` refuses with 125.
 
-To check a build starts without touching your own data: `uv run python tests/launch_smoke.py --exe dist/cxfreeze/RYOS.exe` (a throwaway data folder, no registry writes, no toasts, no window; `--visible` shows it on a second screen). It then runs the command line in the same folder -- `ryos-cli.exe` beside a built `RYOS.exe`, which must be there, or `python -m ryos` -- with `--version`, `list` and a real `run`, and, for a build with AI agents, talks MCP to `ryos-cli.exe mcp` (initialize, the tool list, `list_scripts`) as plain JSON-RPC, so the smoke itself needs no SDK -- or, for the build without them, checks `ryos-cli.exe mcp` refuses with 125.
-
-The release gate, after `build_release.py`: `uv run python tests/release_check.py` checks all four zips in `dist/` on throwaway data (launch smokes, the CLI's management commands, MCP list/run/poll/stop, `session_smoke` in both layouts, an upgrade from a fixture database of every past release in `tests/fixtures/db/`, mixed installs in both orders, the newer-database guard, that each exe names HEAD's commit, and self-update: a copy of each frozen build, marked `TEST_UPDATES` with the RFC 8032 test key, updates from a signed release served on 127.0.0.1 and rolls back, refusing an unsigned or wrongly signed release and keeping the old build whole when its helper is killed mid-swap or a file is held open; the source refuses, and the shipped builds ignore the test source) and ends `RELEASE CHECK PASSED` or exits 1. The release skill (`/devflow-release:release`) runs it before a release candidate and again before promotion; `tests/fixtures/db/make_fixtures.py vX.Y.Z` adds a fixture when a release brings a new schema.
+The release gate, after `build_release.py`: `uv run python tests/release_check.py` checks both zips in `dist/` on throwaway data (launch smokes, the CLI's management commands, `mcp` refused with 125, `session_smoke` in both layouts, an upgrade from a fixture database of every past release in `tests/fixtures/db/`, the newer-database guard, that each exe names HEAD's commit, and self-update: a copy of the frozen build, marked `TEST_UPDATES` with the RFC 8032 test key, updates from a signed release served on 127.0.0.1 and rolls back, refusing an unsigned or wrongly signed release and keeping the old build whole when its helper is killed mid-swap or a file is held open; the source refuses, and the shipped builds ignore the test source) and ends `RELEASE CHECK PASSED` or exits 1. The release skill (`/devflow-release:release`) runs it before a release candidate and again before promotion; `tests/fixtures/db/make_fixtures.py vX.Y.Z` adds a fixture when a release brings a new schema.
 
 To check the Qt app against your own data without changing it: `uv run python tests/real_data_smoke.py` (copies `%APPDATA%\RYOS` to a throwaway folder, opens every dialog and editor on the copy, prints counts only, and checks the real folder is unchanged; `--visible` as above; `--db PATH` opens a copy of another database file instead, e.g. an older backup, to check an upgrade).
 
@@ -45,19 +43,17 @@ To run a whole working session in the Qt app: `uv run python tests/session_smoke
 uv run ryos list [--json]
 uv run ryos run <script> [--preset LABEL | --params="--flag value"] [--timeout S] [--json]
 uv run ryos pipeline <pipeline> [--timeout S] [--json]
-uv run ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--expose] [--yes]
-uv run ryos edit <script> ... | remove <script> | expose <script> on|off [--pipeline]
-uv run ryos expose --group <group> on|off [--yes]   # a group's scripts and pipelines, as they are now
-uv run ryos list --group <group>                     # what is in it, and what is not available yet
+uv run ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
+uv run ryos edit <script> ... | remove <script>
+uv run ryos list --group <group>                     # only what is in that group
 uv run ryos preset add|remove <script> <label> [--params="..."] | history [<script>] [--json]
 uv run ryos verify <zip>         # a zip downloaded by hand; SHA256SUMS.txt and its .sig beside it
 uv run ryos update [--rollback] [--yes]   # install the newer release (or go back) once it ends; refused from source
-uv run --extra mcp ryos mcp      # MCP server over stdio, for AI agents
 ```
 
 Name an item by its name, `group/name` or `#id` (an ambiguous name is refused with the candidates). Exit codes: the script's own; 1 failed; 124 timed out; 125 refused by RYOS; 130 interrupted. Runs are recorded in History as `cli`. Its tests (`tests/test_cli.py`, `tests/test_headless.py`) run real tiny scripts against throwaway databases.
 
-`ryos mcp` serves only the scripts and pipelines ticked **Available to agents** (off by default; never set by an import), runs them with their own parameters or a preset (no free-text arguments), and pages their output. Its rules live in `ryos/agenttools.py`, tested without the SDK; `tests/test_mcpserver.py` drives the real server with a real client and needs `--with "mcp>=2.3,<3"` (CI has it). Plan and decisions: `docs/archive/agent-support.md`.
+MCP was removed in 2.4: `ryos-cli mcp` and `ryos-cli expose` exit 125 saying so (`REMOVED_COMMANDS` in `ryos/cli.py`), without opening the database, so an agent's old configuration fails with a reason. The `agent_exposed` column and its migration stay in `ryos/db.py`; nothing reads or writes it. The plan of what was removed: `docs/archive/agent-support.md`.
 
 ## Versions
 
@@ -85,18 +81,16 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | `SHA256SUMS.txt.sig` format and its check      | `ryos/signature.py`     |
 | Apply / roll back an update: swap plan, journal | `ryos/swap.py`         |
 | When to update: verdicts, words, start-up settle | `ryos/selfupdate.py`  |
-| Which download this is (windows/agent/source)  | `ryos/buildinfo.py`     |
+| Which download this is (windows/source)        | `ryos/buildinfo.py`     |
 | `ScriptDB` (all SQLite logic)                  | `ryos/db.py`            |
 | `detect_interpreter`, `build_command`          | `ryos/interpreter.py`   |
 | Subprocess worker + output-queue protocol      | `ryos/runner.py`        |
 | `Job` state, `JobRegistry`, capacity split     | `ryos/jobs.py`          |
 | Pipeline sequencing, step policies             | `ryos/job_controller.py`|
 | Launching runs, shared by window and headless  | `ryos/jobhost.py`       |
-| Runs with no window (CLI / MCP engine)         | `ryos/headless.py`      |
+| Runs with no window (CLI engine)               | `ryos/headless.py`      |
 | Command line: `ryos list / run / pipeline`     | `ryos/cli.py`           |
-| `ryos-cli add/edit/remove/expose/preset` rules | `ryos/manage.py`        |
-| What an agent may do (MCP tools, no SDK)       | `ryos/agenttools.py`    |
-| `ryos mcp`: the MCP server (stdio)             | `ryos/mcpserver.py`     |
+| `ryos-cli add/edit/remove/preset` rules        | `ryos/manage.py`        |
 | Recurring schedules (pure, naive local time)   | `ryos/scheduling.py`    |
 | Firing due schedules (shared sweep)            | `ryos/schedule_runner.py` |
 | Run-history formatting                         | `ryos/history.py`       |

@@ -16,8 +16,6 @@ tests/*
 !tests/test_ryos.py
 !tests/test_headless.py
 !tests/test_cli.py
-!tests/test_agenttools.py
-!tests/test_mcpserver.py
 !tests/test_updates.py
 !tests/test_swap.py
 !tests/test_selfupdate.py

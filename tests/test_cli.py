@@ -90,10 +90,9 @@ class TestList(_Base):
         self.assertEqual(code, 0)
         listing = json.loads(out)
         self.assertEqual(listing["scripts"], [
-            {"id": sid, "name": "build", "group": "A", "ref": "A/build", "presets": ["quick"],
-             "agents": False}])
+            {"id": sid, "name": "build", "group": "A", "ref": "A/build", "presets": ["quick"]}])
         self.assertEqual(listing["pipelines"], [
-            {"id": pid, "name": "ship", "group": "B", "ref": "B/ship", "steps": 1, "agents": False}])
+            {"id": pid, "name": "ship", "group": "B", "ref": "B/ship", "steps": 1}])
         code, out, _ = self.ryos("list")
         self.assertIn("A/build", out)
         self.assertIn("presets: quick", out)
@@ -105,23 +104,17 @@ class TestList(_Base):
         self.assertIn("No scripts", self.ryos("list")[1])
 
     def test_one_group(self):
-        a = self.script("build", "", group="A")
+        self.script("build", "", group="A")
         self.script("deploy", "", group="B")
         pid = self.db.create_pipeline("ship", "A")
-        self.db.set_agent_exposed("script", a, True)
         code, out, _ = self.ryos("list", "--group", "A")
         self.assertEqual(code, 0)
         self.assertIn("A/build", out)
         self.assertNotIn("B/deploy", out)
-        self.assertIn("Not available to agents yet: A/ship (pipeline).", out)
-        self.assertIn("ryos-cli expose --group A on", out)
         code, out, _ = self.ryos("list", "--group", "A", "--json")
         listing = json.loads(out)
         self.assertEqual([s["ref"] for s in listing["scripts"]], ["A/build"])
         self.assertEqual([p["id"] for p in listing["pipelines"]], [pid])
-        self.db.set_agent_exposed("pipeline", pid, True)
-        self.assertIn("All 2 in A are available to agents.",
-                      self.ryos("list", "--group", "A")[1])
         self.db.create_group("Empty")
         self.assertIn("Empty has no scripts or pipelines yet.",
                       self.ryos("list", "--group", "Empty")[1])
@@ -275,7 +268,6 @@ class TestAdd(_Manage):
         self.assertEqual((rec[1], rec[3], rec[4], rec[5]), ("backup", "--fast", "", "Tools"))
         self.assertIn("Tools", self.db.list_groups())
         self.assertEqual(self.rebuilt, 1)
-        self.assertFalse(self.db.agent_exposed_ids("script"))
 
     def test_a_name_already_in_the_group_is_refused(self):
         self.ryos("add", self.file(), "--group", "Tools")
@@ -304,21 +296,7 @@ class TestAdd(_Manage):
         self.assertEqual(code, cli.EXIT_REFUSED)
         self.assertIn("existing folder", err)
 
-    def test_expose_needs_a_person(self):
-        # No terminal (an agent): refused, and nothing added.
-        code, _, err = self.ryos("add", self.file(), "--group", "Tools", "--expose")
-        self.assertEqual(code, cli.EXIT_REFUSED)
-        self.assertIn("terminal", err)
-        self.assertEqual(self.db.list_all(), [])
-        self.answer = True
-        self.assertEqual(self.ryos("add", self.file(), "--group", "Tools", "--expose")[0], 0)
-        self.assertEqual(len(self.db.agent_exposed_ids("script")), 1)
-        self.answer = None
-        self.assertEqual(self.ryos("add", self.file("b.py"), "--expose", "--yes")[0], 0)
-        self.assertEqual(len(self.db.agent_exposed_ids("script")), 2)
-
-
-class TestEditRemoveExpose(_Manage):
+class TestEditRemove(_Manage):
     def setUp(self):
         super().setUp()
         self.ryos("add", self.file(), "--group", "Tools", "--params=--a")
@@ -327,14 +305,11 @@ class TestEditRemoveExpose(_Manage):
         self.rebuilt = 0
 
     def test_edit_changes_what_was_given_only(self):
-        self.answer = True
-        self.ryos("expose", "Tools/backup", "on")
         code, out, _ = self.ryos("edit", "Tools/backup", "--params=--b", "--name", "nightly")
         self.assertEqual(code, 0)
         rec = self.db.get(self.sid)
         self.assertEqual((rec[1], rec[3]), ("nightly", "--b"))
         self.assertEqual([p[1] for p in self.db.list_param_presets(self.sid)], ["full"])
-        self.assertTrue(self.db.is_agent_exposed("script", self.sid))
 
     def test_edit_refuses_a_taken_name(self):
         self.ryos("add", self.file("x.py"), "--group", "Tools")
@@ -355,20 +330,6 @@ class TestEditRemoveExpose(_Manage):
         self.assertEqual(self.ryos("remove", "Tools/backup", "--yes")[0], 0)
         self.assertIsNone(self.db.get(self.sid))
         self.assertEqual(self.rebuilt, 1)
-
-    def test_expose_on_and_off(self):
-        code, _, err = self.ryos("expose", "Tools/backup", "on")        # no terminal
-        self.assertEqual(code, cli.EXIT_REFUSED)
-        self.assertFalse(self.db.is_agent_exposed("script", self.sid))
-        self.assertEqual(self.ryos("expose", "Tools/backup", "on", "--yes")[0], 0)
-        self.assertTrue(self.db.is_agent_exposed("script", self.sid))
-        # Turning it off never asks.
-        code, out, _ = self.ryos("expose", "Tools/backup", "off")
-        self.assertEqual((code, self.db.is_agent_exposed("script", self.sid)), (0, False))
-        self.assertIn("not available to agents", out)
-        pid = self.db.create_pipeline("ship", "Tools")
-        self.assertEqual(self.ryos("expose", "Tools/ship", "on", "--pipeline", "--yes")[0], 0)
-        self.assertTrue(self.db.is_agent_exposed("pipeline", pid))
 
     def test_fail_on_adds_in_order_and_skips_a_repeat(self):
         code, out, _ = self.ryos("edit", "Tools/backup", "--fail-on", "boom",
@@ -431,12 +392,6 @@ class TestEditRemoveExpose(_Manage):
         code, _, err = self.ryos("preset", "remove", "Tools/backup", "full")
         self.assertIn("has no preset 'full'", err)
 
-    def test_list_says_what_agents_may_run(self):
-        self.ryos("expose", "Tools/backup", "on", "--yes")
-        code, out, _ = self.ryos("list", "--json")
-        self.assertTrue(json.loads(out)["scripts"][0]["agents"])
-        self.assertIn("available to agents", self.ryos("list")[1])
-
     def test_history(self):
         self.assertIn("Nothing has run yet", self.ryos("history")[1])
         cli.main(["run", "Tools/backup"], db=self.db, settings={}, out=io.StringIO(),
@@ -480,133 +435,6 @@ class TestEditRemoveExpose(_Manage):
         self.assertIn(b"backup", raw.getvalue())
 
 
-class TestExposeAGroup(_Manage):
-    """`expose --group`: ticks "Available to agents" on what is in a group now."""
-
-    def setUp(self):
-        super().setUp()
-        self.db.create_group("Tools")
-        self.backup = self.script("backup", "", group="Tools")
-        self.sync = self.script("sync", "", group="Tools")
-        self.ship = self.db.create_pipeline("ship", "Tools")
-        self.other = self.script("other", "", group="A")
-
-    def exposed(self, kind="script"):
-        return self.db.agent_exposed_ids(kind)
-
-    def test_first_run_exposes_everything(self):
-        self.answer = True
-        code, out, _ = self.ryos("expose", "--group", "Tools", "on")
-        self.assertEqual(code, 0)
-        self.assertEqual(self.exposed(), {self.backup, self.sync})
-        self.assertEqual(self.exposed("pipeline"), {self.ship})
-        self.assertEqual(len(self.questions), 1)
-        self.assertIn("Will make 3 available to agents: "
-                      "Tools/backup, Tools/sync, Tools/ship (pipeline).", self.questions[0])
-        self.assertNotIn("already", self.questions[0])
-        self.assertIn("Made 3 available to agents", out)
-        self.assertEqual(self.rebuilt, 1)
-        self.assertNotIn(self.other, self.exposed())
-
-    def test_a_second_run_asks_only_about_whats_new(self):
-        self.answer = True
-        self.ryos("expose", "--group", "Tools", "on")
-        x = self.script("x", "", group="Tools")
-        p2 = self.db.create_pipeline("p2", "Tools")
-        self.questions.clear()
-        code, out, _ = self.ryos("expose", "on", "--group", "Tools")
-        self.assertEqual(code, 0)
-        self.assertEqual(len(self.questions), 1)
-        self.assertIn("Will make 2 available to agents: Tools/x, Tools/p2 (pipeline).",
-                      self.questions[0])
-        self.assertIn("3 already are.", self.questions[0])
-        self.assertNotIn("Tools/backup", self.questions[0])
-        self.assertEqual(self.exposed(), {self.backup, self.sync, x})
-        self.assertEqual(self.exposed("pipeline"), {self.ship, p2})
-        self.assertIn("3 already were.", out)
-
-    def test_nothing_new_exits_0_without_asking(self):
-        self.answer = True
-        self.ryos("expose", "--group", "Tools", "on")
-        self.questions.clear()
-        self.rebuilt = 0
-        self.answer = None
-        code, out, _ = self.ryos("expose", "--group", "Tools", "on")
-        self.assertEqual(code, 0)
-        self.assertIn("All 3 in Tools are already available to agents", out)
-        self.assertEqual((self.questions, self.rebuilt), ([], 0))
-
-    def test_off_clears_them_all_without_asking(self):
-        self.answer = True
-        self.ryos("expose", "--group", "Tools", "on")
-        self.db.set_agent_exposed("script", self.other, True)
-        self.questions.clear()
-        self.answer = None
-        code, out, _ = self.ryos("expose", "--group", "Tools", "off")
-        self.assertEqual(code, 0)
-        self.assertEqual(self.questions, [])
-        self.assertEqual(self.exposed(), {self.other})
-        self.assertEqual(self.exposed("pipeline"), set())
-        self.assertIn("3 in Tools are no longer available to agents.", out)
-        code, out, _ = self.ryos("expose", "--group", "Tools", "off")
-        self.assertEqual(code, 0)
-        self.assertIn("None in Tools was available to agents.", out)
-
-    def test_unknown_group_is_refused(self):
-        for name in ("Nope", "tools", "Ungrouped", ""):
-            with self.subTest(name):
-                code, out, err = self.ryos("expose", "--group", name, "on", "--yes")
-                self.assertEqual(code, cli.EXIT_REFUSED)
-                self.assertIn("The groups are: A, B, Tools.", err)
-                self.assertEqual(out, "")
-        self.assertEqual(self.exposed(), set())
-
-    def test_empty_group_says_so(self):
-        self.db.create_group("Empty")
-        code, out, _ = self.ryos("expose", "--group", "Empty", "on")
-        self.assertEqual(code, 0)
-        self.assertIn("Empty has no scripts or pipelines yet.", out)
-        self.assertEqual(self.questions, [])
-
-    def test_refused_without_a_terminal_or_yes(self):
-        code, _, err = self.ryos("expose", "--group", "Tools", "on")
-        self.assertEqual(code, cli.EXIT_REFUSED)
-        self.assertIn("terminal", err)
-        self.assertEqual(self.exposed(), set())
-        self.answer = False
-        code, _, err = self.ryos("expose", "--group", "Tools", "on")
-        self.assertEqual(code, cli.EXIT_REFUSED)
-        self.assertIn("Left as it was", err)
-        self.assertEqual(self.exposed(), set())
-        self.answer = None
-        self.assertEqual(self.ryos("expose", "--group", "Tools", "on", "--yes")[0], 0)
-        self.assertEqual(self.exposed(), {self.backup, self.sync})
-
-    def test_moving_in_later_grants_nothing(self):
-        self.answer = True
-        self.ryos("expose", "--group", "Tools", "on")
-        code, _, _ = self.ryos("edit", "A/other", "--group", "Tools")
-        self.assertEqual(code, 0)
-        self.assertNotIn(self.other, self.exposed())
-
-    def test_usage_errors(self):
-        err = io.StringIO()
-        sys_stderr, sys.stderr = sys.stderr, err
-        try:
-            for argv in (("expose", "Tools/backup", "on", "--group", "Tools"),
-                         ("expose", "--group", "Tools", "on", "--pipeline"),
-                         ("expose", "on")):
-                with self.subTest(argv):
-                    self.assertEqual(self.ryos(*argv)[0], cli.EXIT_USAGE)
-        finally:
-            sys.stderr = sys_stderr
-        self.assertIn("--group alone", err.getvalue())
-        self.assertIn("name a script or pipeline", err.getvalue())
-        self.assertEqual(self.ryos("expose", "Tools/backup", "on", "--yes")[0], 0)
-        self.assertEqual(self.exposed(), {self.backup})
-        self.assertEqual(self.ryos("expose", "Tools/ship", "on", "--pipeline", "--yes")[0], 0)
-
-
 class TestVersion(unittest.TestCase):
     def setUp(self):
         from unittest import mock
@@ -631,8 +459,8 @@ class TestVersion(unittest.TestCase):
     def test_names_the_build_commit(self):
         import types
         from unittest import mock
-        fake = types.SimpleNamespace(VARIANT="windows-ai", COMMIT="1a2b3c4")
-        want = f"RYOS {__version__} (Windows build with AI agents, 1a2b3c4)"
+        fake = types.SimpleNamespace(VARIANT="windows", COMMIT="1a2b3c4")
+        want = f"RYOS {__version__} (Windows build, 1a2b3c4)"
         with mock.patch.dict(sys.modules, {"ryos._build_info": fake}):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
@@ -1175,9 +1003,9 @@ class TestUpdate(unittest.TestCase):
         from ryos.selfupdate import Process
         return Process(pid, name)
 
-    def test_an_agents_mcp_server_open(self):
+    def test_a_ryos_cli_still_running(self):
         self.blockers.append(self.swap_process(31337, "ryos-cli.exe"))
-        self.refused("process 31337", "MCP server", "Close the agent", argv=("--yes",))
+        self.refused("process 31337", "Let it finish or close it", argv=("--yes",))
         self.blockers[:] = [self.swap_process(4242, "ryos-cli.exe")]
         code, _out, err = self.update("--yes")
         self.assertEqual(code, cli.EXIT_OK, err)
@@ -1302,29 +1130,31 @@ class TestUpdate(unittest.TestCase):
         self.assertEqual(code, cli.EXIT_OK, err)
 
 
-class TestMcpInTheBuildWithoutIt(unittest.TestCase):
-    def test_says_which_download_has_it_and_exits_refused(self):
-        import types
+class TestRemovedCommands(unittest.TestCase):
+    def test_refused_with_a_reason_on_stderr_and_nothing_opened(self):
         from unittest import mock
-        err = io.StringIO()
-        build = types.SimpleNamespace(VARIANT="windows")
-        with mock.patch.dict(sys.modules, {"ryos._build_info": build}), \
-                mock.patch.object(sys, "stderr", err):
-            self.assertEqual(cli.main(["mcp"]), cli.EXIT_REFUSED)
-        said = err.getvalue()
-        self.assertIn("isn't included in this download (RYOS-windows.zip)", said)
-        self.assertIn("RYOS-windows-ai.zip", said)
-        self.assertIn("RYOS-agent.zip", said)
 
+        def boom(*_a, **_k):
+            raise AssertionError("a removed command must not open the database")
+        for argv, word in ((["mcp"], "MCP was removed"),
+                           (["mcp", "--help"], "MCP was removed"),
+                           (["expose", "x", "on"], "`expose` was removed")):
+            with self.subTest(argv=argv):
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(cli, "ScriptDB", boom), \
+                        mock.patch("ryos.logger.setup_logging", boom), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = cli.main(argv)
+                self.assertEqual((code, out.getvalue()), (cli.EXIT_REFUSED, ""))
+                self.assertIn(word, err.getvalue())
+                self.assertTrue(err.getvalue().startswith("ryos: "))
+                self.assertTrue(cli.is_cli(argv))
 
-class TestMcpWithoutTheSdk(unittest.TestCase):
-    def test_says_how_to_get_it_and_exits_refused(self):
-        from unittest import mock
-        err = io.StringIO()
-        # None in sys.modules makes `import mcp` fail, as with no SDK installed.
-        with mock.patch.dict(sys.modules, {"mcp": None}), mock.patch.object(sys, "stderr", err):
-            self.assertEqual(cli.main(["mcp"]), cli.EXIT_REFUSED)
-        self.assertIn("--extra mcp", err.getvalue())
+    def test_add_no_longer_takes_expose(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(["add", "x.py", "--expose"]), cli.EXIT_USAGE)
+        self.assertIn("--expose", err.getvalue())
 
 
 class TestCtrlC(unittest.TestCase):
