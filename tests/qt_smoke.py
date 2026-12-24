@@ -5438,6 +5438,59 @@ def _folded_summary_cycle(app, win, where) -> None:
                         "are not on one line")
 
 
+def _folded_bar_is_never_painted_cut(app, win, where) -> None:
+    from PySide6.QtCore import QEvent, QObject
+
+    from ryos import outputpanel
+
+    label, toggle = win.output_title, win.output_toggle
+    header = label.parentWidget()
+    frames: list = []
+
+    class Frames(QObject):
+        def eventFilter(self, _watched, event):
+            if event.type() == QEvent.Type.Paint:
+                frames.append((header.height(), header.sizeHint().height()))
+            return False
+
+    def two_lines():
+        return label.geometry().bottom() < toggle.geometry().top()
+
+    win.resize(900, win.height())
+    _pump_until(app, lambda: header.width() == 900 and not two_lines(), 5.0)
+    if two_lines():
+        PROBLEMS.append(f"{where}: at 900 px plain Output is not on one line")
+    count = 9999
+    while label.sizeHint().width() < header.width() - 60:
+        count = count * 10 + 9
+        label.setText(outputpanel.folded_summary(count, count))
+    long = label.text()
+    label.setText(outputpanel.OUTPUT_TITLE)
+    _pump_until(app, lambda: not two_lines(), 5.0)
+    watcher = Frames()
+    header.installEventFilter(watcher)
+    try:
+        for change, act in (
+                ("the summary grew", lambda: label.setText(long)),
+                ("the window narrowed", lambda: win.resize(900, win.height()))):
+            frames.clear()
+            act()
+            if not _pump_until(app, lambda: two_lines() and frames
+                               and header.height() == header.sizeHint().height(), 5.0):
+                PROBLEMS.append(f"{where}: {change} and the summary did not get "
+                                "a line of its own")
+            cut = [frame for frame in frames if frame[0] < frame[1]]
+            if cut:
+                PROBLEMS.append(f"{where}: {change} and the folded bar was drawn "
+                                f"cut off: {cut}")
+            win.resize(2000, win.height())
+            _pump_until(app, lambda: not two_lines(), 5.0)
+    finally:
+        header.removeEventFilter(watcher)
+    win._sync_output_summary()
+    app.processEvents()
+
+
 def _folded_summary_from_real_runs(app) -> None:
     import tempfile
 
@@ -5677,12 +5730,14 @@ def check_output_panel(app):
     if folded.output_title.text() != "Output":
         PROBLEMS.append("the folded bar did not start as plain Output")
     _folded_summary_cycle(app, folded, "normal rows")
+    _folded_bar_is_never_painted_cut(app, folded, "normal rows")
     _close_window(app, folded)
     folded = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False,
                                                      "compact_mode": True})
     folded.show()
     app.processEvents()
     _folded_summary_cycle(app, folded, "compact rows")
+    _folded_bar_is_never_painted_cut(app, folded, "compact rows")
     _close_window(app, folded)
     folded = MainWindow(REFERENCE["dark"], settings={"quick_run_enabled": False})
     folded.resize(1400, 800)

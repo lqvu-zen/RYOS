@@ -813,7 +813,7 @@ class MainWindow(QMainWindow):
         close_all.setFlat(True)
         close_all.clicked.connect(self.close_all_output)
         col.addWidget(OutputHeader(self.output_title, self.output_toggle,
-                                   (clear, close_all), self._cap_output_panel))
+                                   (clear, close_all), self._fit_output_panel))
 
         # Find and the filter get a row of their own, shown with the tabs: one
         # row of everything is wider than the window's default 540 px, and a
@@ -876,20 +876,23 @@ class MainWindow(QMainWindow):
         # Collapsed, the panel is its header and no taller: capped here, so
         # the splitter cannot hand it empty space -- which it did when this
         # ran during construction, before the splitter existed.
-        self._cap_output_panel()
+        self._fit_output_panel()
         # Only while the panel is under the list: maximised, it is in the
         # detail pane, and the list has the whole height.
         splitter = getattr(self, "splitter", None)
-        if splitter is not None and self.output_panel.parentWidget() is splitter:
+        if on and splitter is not None and self.output_panel.parentWidget() is splitter:
             total = sum(splitter.sizes()) or self.height()
-            header = self.output_panel.sizeHint().height() if not on else 0
-            splitter.setSizes([total - header, header] if not on
-                              else [int(total * 0.6), int(total * 0.4)])
+            splitter.setSizes([int(total * 0.6), int(total * 0.4)])
 
-    def _cap_output_panel(self) -> None:
-        header = self.output_panel.layout().itemAt(0).widget()
+    def _fit_output_panel(self) -> None:
+        header = self.output_panel.layout().itemAt(0).widget().sizeHint().height()
         self.output_panel.setMaximumHeight(
-            16777215 if self.output_expanded else header.sizeHint().height())
+            16777215 if self.output_expanded else header)
+        splitter = getattr(self, "splitter", None)
+        if (not self.output_expanded and splitter is not None
+                and self.output_panel.parentWidget() is splitter):
+            total = sum(splitter.sizes()) or self.height()
+            splitter.setSizes([total - header, header])
 
     def _sync_output_summary(self) -> None:
         if not self.output_expanded:
