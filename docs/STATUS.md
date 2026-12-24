@@ -31,7 +31,7 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 - **Releases:** v2.3.1 is the latest (2026-10-14). v2.4.0-rc1 is a pre-release (2026-10-21, `6b9d12e`), the first signed one; Vũ's checklist on it is all ticked.
 - **`main`:** CI green on `166cb4c`; nightly frozen builds green (last 12-23).
 - **`develop`:** 2.4 work now sits on a local `develop` branch, 28 commits ahead of `main`, not pushed, no CI run; `.claude/devflow.md` still says commits go straight to `main`.
-- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13, `6492402`) landed 12-24: Select All with a search ticks only the rows shown. Next is **50** (remove MCP), then **19** (stats).
+- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13, `6492402`) landed 12-24: Select All with a search ticks only the rows shown. **50** (remove MCP) is in progress in another tab; then **19** (stats).
 - **2.4 up to 12-23:** 30 of 49 steps were done or closed. Landed since 12-15: **18** time left (`d518218`; the retrying-step state not seen) and **45** UI U1, Fusion and 6 px corners (`12755d7`). **33** (the plan as a graph) is still in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
 - **UI refresh:** U2 landed in `57ed4b7` (PR #37, 12-11); U1 and U3–U6 are 2.4 steps 45–49 (45 done), brief `docs/plans/release-2.4.0-ui-brief.md` (was `ui-refresh.md`). R6–R12 approved as drafted (12-15).
 - **Known gaps:** self-update has not yet run rc → rc against real GitHub (step 29); `session_smoke` and `swap` treat a path's 8.3 short and long forms as different; the maximised-layout hang (#33, #35) closed as CNR, with logging in place if it returns.
@@ -42,7 +42,7 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 |---|---|---|
 | 1–18, 31, 32, 34, 35, 37–49 | Fixes, part A self-update, rc1, harness, backlog, frozen CI, failure patterns, time left, UI refresh | ✅ (hashes in the plan's Status table) |
 | 33 | The plan as a graph | in progress |
-| 50 | Remove MCP, `RYOS-windows-ai.zip` and `RYOS-agent.zip` | — (next) |
+| 50 | Remove MCP, `RYOS-windows-ai.zip` and `RYOS-agent.zip` | in progress (claimed 12-24) |
 | 19, 20, 22–24, 36 | B and C; type checks alongside | — (after 50) |
 | 21 | Agents read history | dropped with MCP |
 | 25–28 | D: secrets, then triggers | — |
