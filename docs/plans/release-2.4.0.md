@@ -8,7 +8,7 @@ _Created 2026-10-14 by the planner from `docs/plans/release-2.4.0-brief.md` (the
 2. **A. Self-update.** Staged and still zip-based: download, verify the hash and an Ed25519 signature, ask, swap folders, keep one `.previous` for rollback. The install path never changes. `release_check.py` covers it over each of the four downloads.
 3. Close the behaviour map's **untested backlog**, so B, C and D are built with every surface guarded.
 4. **B. Smarter runs:** failure patterns, time left, stats.
-5. **C. Agents and pipelines:** agents read history and past output, and see a long run's progress (#32). The window shows runs started by the CLI or agents. Pipeline parameters, and values passed between steps.
+5. **C. Runs and pipelines:** each run's output is kept, and the window shows runs started by the CLI (#32). Pipeline parameters, and values passed between steps. MCP and the agent downloads are removed (step 50, 2026-12-24).
 6. **D. Automation:** secrets in Windows Credential Manager, then file triggers.
 7. **Harden how the team works** (steps 31–36, 38, 40): enforce the safety rules in the harness, give the step loop a stop rule, make the plan an explicit graph, have each session claim its step, refuse a publish without a passing `release_check`, and check frozen builds and the window code in CI.
 8. **UI refresh** (steps 45–49, added 2026-12-15; brief `release-2.4.0-ui-brief.md`, U2 already in `57ed4b7`): quieter rows, one primary action in the header, an output summary when folded, a shorter script dialog, all on Qt's Fusion style.
@@ -44,6 +44,8 @@ Accepted by Vũ 2026-10-14 (all planner recommendations, P1–P22):
 | P20 | What a trigger gives the script | `RYOS_TRIGGER_FILE` in the environment. Triggers are not exported (like schedules). A trigger never asks | Unattended, like a schedule |
 | P21 | OP-15, GR-33, SM-16 | 2.4, steps 1–3 | A 2.3.2 costs a full test phase |
 | P22 | Migration numbers with parallel worktrees | Numbered when the step merges. Every 2.4 migration is add-only, so `COMPATIBLE_FROM` stays 1 | `_MIGRATIONS` is one dict |
+
+**2026-12-24, the maintainer: MCP is dropped in 2.4** (step 50). Where a decision above or a finished step names MCP, agents or the `windows-ai` and `agent` downloads, this replaces it; goal 2's four downloads become two.
 
 ## Who does what
 
@@ -98,6 +100,7 @@ Accepted by Vũ 2026-10-14 (all planner recommendations, P1–P22):
 | 47 UI U4 Output summary when folded | coding session | `/devflow:add-feature` |
 | 48 UI U5 Script dialog | coding session | `/devflow:add-feature` |
 | 49 UI U6 Docs and screenshots | coding session | `/devflow:add-feature`; screenshots with `ryos-tutorial-generator` |
+| 50 Remove MCP | coding session (Opus, packaging and self-update) | `/devflow:add-feature` |
 
 Every session is Sonnet 5.5 Medium unless marked. "Opus" means the implementer is escalated to Opus at medium effort (A2, A3, D1, every DB migration, packaging, cross-process and threading work). Each step that adds a top-level module adds its row to `CLAUDE.md`'s Architecture table and `docs/ARCHITECTURE.md`.
 
@@ -360,7 +363,7 @@ _Brief, part B3; P12._ A toolkit-free module over existing history: success rate
 **Needs:** 14, 15 (rows, the pane or the Running list; added 2026-10-19)
 
 ### 20 — C1: keep each run's output
-_Needed by C1 and #32; P13._ Every run's output is written to `%APPDATA%\RYOS\runs\` as it arrives, capped and pruned with history retention. A history row links to it by a key known **at start**: `runs` rows are written only at completion (`db.py:115`), so this goes through a migration and a new accessor. The window, CLI and MCP share the writer through `JobHost`. Off in Options stops writing.
+_Needed by C1 and #32; P13._ Every run's output is written to `%APPDATA%\RYOS\runs\` as it arrives, capped and pruned with history retention. A history row links to it by a key known **at start**: `runs` rows are written only at completion (`db.py:115`), so this goes through a migration and a new accessor. The window and CLI share the writer through `JobHost`. Off in Options stops writing.
 **Touches:** HI-05, HI-06, HI-07 (a failing write never breaks the run), OP-06, CLI-15, ST-01, DB-01, DB-02.
 **Done when:**
 - a run from each source leaves its output on disk, up to the cap;
@@ -373,6 +376,7 @@ _Needed by C1 and #32; P13._ Every run's output is written to `%APPDATA%\RYOS\ru
 **Escalation:** DB and threading: Opus at medium.
 
 ### 21 — C1 + #32: agents read history and logs, and see a run's progress
+**Dropped 2026-12-24:** MCP is removed in 2.4 (step 50). Don't build this step.
 _Brief, part C1; issue #32 (a long pipeline looked hung to Claude)._ Read-only MCP tools:
 - list past runs, filtered by script or pipeline, result and time;
 - read a past run's output in pages, like `get_run`.
@@ -388,10 +392,10 @@ Both are limited to items **Available to agents**, and MCP still never changes t
 **Needs:** 20 (18 for the usual duration)
 
 ### 22 — #32: CLI and agent runs show in the window
-_Issue #32, owner's comment "can we have anything to show in the RYOS app?"; P14._ Runs started by `ryos-cli` or an agent appear in the window's Running list and Activity bar while they run. Each shows CLI or Agent, step i/n, elapsed and "quiet for N min", and its output can be read from the store (step 20). Read-only. Today the window hears only at the end (`mcpserver.py:154`, `cli.py:467` send RELOAD). The designer picks how the window learns of a start (a new single-instance verb plus a live record), and a run whose process died must not show forever.
-**Touches:** OP-01, TW-23, TW-03 (tray), RC-12, CLI-12, MCP-06; surfaces R D T W N C.
+_Issue #32, owner's comment "can we have anything to show in the RYOS app?"; P14._ Runs started by `ryos-cli` appear in the window's Running list and Activity bar while they run. Each shows CLI, step i/n, elapsed and "quiet for N min", and its output can be read from the store (step 20). Read-only. Today the window hears only at the end (`cli.py:467` sends RELOAD). The designer picks how the window learns of a start (a new single-instance verb plus a live record), and a run whose process died must not show forever.
+**Touches:** OP-01, TW-23, TW-03 (tray), RC-12, CLI-12; surfaces R D T W N C.
 **Done when:**
-- a `qt_smoke` check runs a real CLI script and an MCP-style run beside the window and sees them listed, with progress, in normal, compact and maximised;
+- a `qt_smoke` check runs a real CLI script beside the window and sees it listed, with progress, in normal, compact and maximised;
 - they leave the list when they end, or when their process dies;
 - new OP and TW entries are added.
 
@@ -399,13 +403,13 @@ _Issue #32, owner's comment "can we have anything to show in the RYOS app?"; P14
 **Escalation:** cross-process and threading: Opus at medium.
 
 ### 23 — C2: pipeline parameters
-_Brief, part C2; P16._ Named parameters with defaults on a pipeline (`_MIGRATIONS`, new accessor; `list_pipeline_steps` is pinned at 14). The editor declares them, the window asks once at start (prefilled), and the steps receive them. CLI: `pipeline --param name=value`. Agents, schedules and triggers use the defaults.
-**Touches:** PL-01, PL-02, PL-05, PL-20, PL-24, CLI-08, MCP-03, IE-02, GR-19, RC-24 (clone and copy carry them), DB-01, DB-02.
+_Brief, part C2; P16._ Named parameters with defaults on a pipeline (`_MIGRATIONS`, new accessor; `list_pipeline_steps` is pinned at 14). The editor declares them, the window asks once at start (prefilled), and the steps receive them. CLI: `pipeline --param name=value`. Schedules and triggers use the defaults.
+**Touches:** PL-01, PL-02, PL-05, PL-20, PL-24, CLI-08, IE-02, GR-19, RC-24 (clone and copy carry them), DB-01, DB-02.
 **Done when:**
 - unit tests cover the defaults and the once-only ask;
 - `qt_smoke::check_pipeline_editor` covers the editor;
 - `test_headless` and `test_cli` cover `--param`;
-- an agent run uses the defaults;
+- an unattended run uses the defaults;
 - every existing pipeline runs exactly as before (fixture upgrade plus `TestJobController`);
 - PL entries are added.
 
@@ -414,9 +418,9 @@ _Brief, part C2; P16._ Named parameters with defaults on a pipeline (`_MIGRATION
 
 ### 24 — C2: passing a value between steps
 _Brief, part C2; P17._ A marked line in a step's output sets a value, and later steps receive it as an environment variable. The editor shows which steps set and use what. Parallel steps (PL-03, PL-09) must have a defined order: the last one to finish wins, or the designer says otherwise.
-**Touches:** PL-03, PL-05, PL-08, PL-09, PL-20, CLI-08, MCP-04.
+**Touches:** PL-03, PL-05, PL-08, PL-09, PL-20, CLI-08.
 **Done when:**
-- a three-step pipeline passes a path from step 1 to step 3 in the window, the CLI and MCP;
+- a three-step pipeline passes a path from step 1 to step 3 in the window and the CLI;
 - the marker line still shows in the output;
 - an unset value is empty, not an error;
 - PL entries are added.
@@ -426,10 +430,10 @@ _Brief, part C2; P17._ A marked line in a step's output sets a value, and later 
 
 ### 25 — D1: secrets: store, inject, mask
 _Brief, part D1; P10, P18._ A toolkit-free module over Credential Manager (ctypes `CredRead/Write/Delete/EnumerateW`, passed in; no new dependency). Name it `credentials.py`, not `secrets.py`, to stay clear of the stdlib module. Target names are namespaced by the data folder. Script references go in a new table (`_MIGRATIONS`). Values reach the process environment at launch (`build_run_spec`). Printed values are masked in the reader thread **before** `runner.py` logs a line (`runner.py:167`, `:207`) and before the output store (step 20) and the queue.
-**Touches:** PR-10, PL-20, OP-09, HI-01, ST-13, CLI-04, MCP-04, MCP-05, RC-26, DB-01.
+**Touches:** PR-10, PL-20, OP-09, HI-01, ST-13, CLI-04, RC-26, DB-01.
 **Done when:**
-- a secret reaches a script from the window, the CLI and MCP;
-- tests grep the parameters, `runs`, `ryos.log` (with "Log script output too" on), the output store, MCP output and the CLI output, and never find the value;
+- a secret reaches a script from the window and the CLI;
+- tests grep the parameters, `runs`, `ryos.log` (with "Log script output too" on), the output store and the CLI output, and never find the value;
 - tests use a fake store, or a namespaced throwaway target that they remove;
 - SE entries are added in a new map area **18. Secrets**.
 
@@ -443,14 +447,12 @@ _Brief, part D1; P18._
 - Clone and copy refer to the same secret.
 - An export carries names, never values; an import shows what is missing.
 - `ryos-cli secret set|remove|list <script>`, with the value read at a hidden prompt, never as an argument.
-- Never over MCP.
 
 **Touches:** PR-05, PR-08, RC-24, RC-25, GR-05, GR-18, IE-02, IE-03, CLI-09, CLI-10, SE.
 **Done when:**
 - an export file is grepped and holds no value;
 - the delete prompt is unit-tested and smoke-checked in both layouts;
-- `test_cli` covers `secret`;
-- the MCP tool list is unchanged.
+- `test_cli` covers `secret`.
 
 **Needs:** 25, 14, 15 (rows, the pane or the Running list; added 2026-10-19)
 **Escalation:** security: Opus at medium.
@@ -482,30 +484,27 @@ _Brief, part D2._ A dialog to add, edit and remove a trigger. Where it is reache
 ### 29 — The 2.4 release test phase
 _Standing rule: every release goes through the test phase._ New `release_check.py` cases on each built download:
 - B1, a rule fails a run through `ryos-cli`;
-- C1, `list_runs` and past output over plain JSON-RPC for `windows-ai` and `agent`;
 - the CLI-run listing in `windows`;
 - D1, a masked secret through the CLI, in a namespaced target that is removed afterwards;
 - `session_smoke` with a trigger in both layouts.
 
 The release tester's brief covers the update flow. Vũ's checklist adds:
-- two real updates in a row from GitHub through the app, RC to RC (for example rc1 → rc2 → rc3), in the window build and with RYOS Agent's `ryos-cli update` (amended 2026-10-19: once 2.4 ships, a bug in its downloader or signature check can only be fixed by a manual update);
+- two real updates in a row from GitHub through the app, RC to RC (for example rc1 → rc2 → rc3), in the window and with `ryos-cli update` (amended 2026-10-19: once 2.4 ships, a bug in its downloader or signature check can only be fixed by a manual update);
 - a rollback;
 - the swap with Defender's real-time protection on;
-- the update while Claude holds `ryos-cli mcp` open;
-- "why did last night's run fail?" from Claude Desktop;
 - the secret in the Windows Credential Manager UI, gone after delete;
 - a slow copy from USB or a network share into a watched folder.
 
-**Done when:** `release_check.py` passes on a fresh build of all four zips and fails on a planted fault for each new case, and the checklist, including the two RC-to-RC updates, is in the Status table.
-**Needs:** 11, 13–28, 37, 38, 39, 40, 41, 45–49
+**Done when:** `release_check.py` passes on a fresh build of both zips and fails on a planted fault for each new case, and the checklist, including the two RC-to-RC updates, is in the Status table.
+**Needs:** 11, 13–20, 22–28, 37, 38, 39, 40, 41, 45–50
 **Gate:** Vũ ticks the checklist.
 
 ### 30 — Release 2.4
 **Needs:** 29, green CI.
 **Gate:** Vũ names the version and confirms each "needs a human" item before publishing.
-`/devflow-release:release` (amended 2026-12-04: `release-ryos`, `ryos-tester` and `ryos-reviewer` retired; the release profile is `.claude/devflow.md` § Release, Try it and Checklist), and **Vũ names the version**. The order: build, Vũ signs, `release_check`, an RC pre-release, the release tester PASS, Vũ's checklist ticked, then promote the same commit with the release review printing `READY TO PUBLISH`. The release notes say 2.3.x users update by hand once, and name #32.
+`/devflow-release:release` (amended 2026-12-04: `release-ryos`, `ryos-tester` and `ryos-reviewer` retired; the release profile is `.claude/devflow.md` § Release, Try it and Checklist), and **Vũ names the version**. The order: build, Vũ signs, `release_check`, an RC pre-release, the release tester PASS, Vũ's checklist ticked, then promote the same commit with the release review printing `READY TO PUBLISH`. The release notes say 2.3.x users update by hand once, say MCP and the two agent downloads are gone and what their users download instead (step 50), and name #32.
 **Done when:**
-- the release is published with the four zips, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`;
+- the release is published with the two zips, `SHA256SUMS.txt` and `SHA256SUMS.txt.sig`;
 - #32 is closed with a link;
 - the new schema's fixture is added (`make_fixtures.py`; `.claude/devflow.md` § Release, After);
 - `dist/` is cleared;
@@ -795,12 +794,32 @@ Use `/devflow:add-feature`.
 
 **Needs:** 46, 47, 48
 
+### 50 — Remove MCP: the server, the agent downloads and "Available to agents"
+_Added 2026-12-24 from the maintainer's decision (MCP is not really useful; drop it in 2.4)._ 2.4 ships `RYOS-windows.zip` and `RYOS-portable.zip` only. `RYOS-windows-ai.zip` and `RYOS-agent.zip` (the `windows-ai` and `agent` variants) are no longer built. The command line `ryos-cli` stays. This overrides the "variant IDs and zip names are fixed" rule for the two dropped variants; `windows` and `portable` keep their names. It goes in before 2.4 ships self-update: no published final release updates itself, so there is no in-app migration. A 2.3.x or 2.4.0-rc1 copy of a dropped variant moves by downloading `RYOS-windows.zip` by hand (its data stays in `%APPDATA%\RYOS`), and the docs and release notes say so.
+The `agent_exposed` column and its migration (`ryos/db.py`, `_migrate_agent_exposed`) stay: migrations are add-only, and a rolled-back build still reads the ticks.
+**Touches:** the map's MCP entries, CLI-11/13, UP (the variants and self-update cases), TW-15, the group and script menu rows, the select-mode rows; § Escapes and § Harness escapes keep their history.
+**Files:** `ryos/mcpserver.py` and `ryos/agenttools.py` (deleted), `ryos/buildinfo.py`, `ryos/cli.py`, `ryos/manage.py`, `ryos/cardmenu.py`, `ryos/selection.py`, `ryos/headless.py`, `ryos/bugreport.py`, `ryos/scriptform.py`, `ryos/selfupdate.py`, `ryos/swap.py`, `ryos/qtui/shell.py`, `ryos/qtui/scriptdialog.py`, `ryos/qtui/pipeline.py`, possibly `ryos/qtui/smalldialogs.py`, `ryos/qtui/icons.py`, `ryos/db.py`, `ryos/settings.py`, `ryos/updates.py`, `ryos/notifications.py`; `setup_cxfreeze.py`, `build_release.py`, `build_cxfreeze.bat`, `pyproject.toml`, `uv.lock`, `.github/workflows/ci.yml`, `.github/workflows/frozen.yml`; `tests/test_agenttools.py` and `tests/test_mcpserver.py` (deleted), `tests/test_cli.py`, `tests/test_ryos.py`, `tests/test_updates.py`, `tests/test_selfupdate.py`, `tests/test_swap.py`, `tests/release_check.py`, `tests/launch_smoke.py`, `tests/qt_smoke.py`, `tests/session_smoke.py`, possibly `tests/test_harness.py`; `CLAUDE.md`, `README.md`, `TUTORIAL.md`, `docs/BEHAVIOUR.md`, `docs/ARCHITECTURE.md`, `docs/API_REFERENCE.md`, `docs/CONTRIBUTING.md`, `docs/README.md`, `docs/architecture/`, `docs/tutorial/`, `docs/MCP_CLEAN_TEST.md` (removed), `docs/PROMPTS.md`, `.claude/devflow.md`, `.claude/skills/run-ryos/`, possibly `.claude/settings.json`, `design-system/`.
+**Done when:**
+- no module, dependency or CI job needs the `mcp` package, and the verify commands run without `--with "mcp>=2.3,<3"`;
+- `ryos-cli mcp` exits 125 and says MCP was removed, so an agent's old configuration fails with a reason;
+- nothing offers "Available to agents": the script dialog, the pipeline editor, the group and row menus and select mode, with normal rows, compact rows and maximised, and `ryos-cli expose` and `add --expose` are gone;
+- a database from every fixture still upgrades, and ticks already stored are left as they are;
+- `build_release.py` builds `windows` and `portable`, and `release_check.py` passes on those two zips, including self-update and rollback of `windows`, and fails on a planted leftover (an `mcp` package in the zip);
+- the docs, tutorial screenshots and `.claude/devflow.md` § Release (Lineup, Notes text, Checklist, Try it) name two downloads, and the notes text tells `windows-ai` and `agent` users what to download;
+- the map's MCP entries are removed or rewritten, and `test_ryos` and the smokes name what guards the removed controls.
+
+Use `/devflow:add-feature`.
+
+**Needs:** 44 (both change `shell.py` and select mode)
+**Escalation:** packaging and the self-update code: Opus at medium.
+
 ## Order
 
 1. **Fixes** 1, 2, 3 (small, independent). Done.
    - **41** (the maximised-layout hang, #33 and #35; added 2026-11-03) comes next, before 40 part 2 and the backlog. Closed 2026-11-05 as CNR (Vũ).
    - **The UI refresh:** 45 → 46 → 47 → 48 → 49 (added 2026-12-15): by Vũ's decision these go **first**, ahead of the last fix and of every B, C and D step not yet started. Steps 46 and 47 share `shell.py`, so one tab runs them in order; step 48 may run in a second tab once 45 is done; step 49 comes last.
    - **#36, TW-13, SM-13:** 42 → 43 → 44 (added 2026-11-05) in one tab, in that order (all change `shell.py`), before the B and C lanes; 44 after the UI refresh.
+   - **50** (remove MCP, added 2026-12-24) comes right after 44 and before every B, C and D step not yet started (19 onwards), so none of them builds an MCP surface.
    - **37** (the qt-smoke crash, added 2026-10-19) comes next (CI must be green before a candidate).
    - **38** (claim a step, added 2026-10-19) right after it (parallel tabs need it).
 2. **Harness and loop rules, before step 11** (added 2026-10-19): 31, then 32. 33 runs alongside (docs only).
@@ -813,9 +832,9 @@ Use `/devflow:add-feature`.
 4. **Backlog** 13, 14, 15, before B and C touch rows, the pane and the Running list. Step 13 may run beside part A in its own worktree. 34 (frozen builds in CI, after 11) and 35 (the tech-debt review) run beside the backlog.
 5. **B and C**, in parallel worktrees where step 33 shows their files don't overlap, otherwise in sequence:
    - B: 16 → 17, 18, 19;
-   - C: 20 → 21 → 22, and 23 → 24.
+   - C: 20 → 21 → 22, and 23 → 24. Step 21 is dropped with MCP.
 
-   Steps with migrations (16, 20, 23, 24) take their `_MIGRATIONS` number when they merge (P22). Step 36 rides along with every B, C and D step that changes `ryos/qtui/`. Two lanes cross: 21 needs 18, and 25 needs 20.
+   Steps with migrations (16, 20, 23, 24) take their `_MIGRATIONS` number when they merge (P22). Step 36 rides along with every B, C and D step that changes `ryos/qtui/`. Two lanes cross: 25 needs 20.
 6. **Part D:** 25 → 26 → 27 → 28 (secrets before triggers).
 7. **Release:** 29, the test phase, then 30.
 
@@ -832,6 +851,8 @@ _Added 2026-10-19 from Vũ's decision (the improvement plan, "Graphs")._ Until n
 Run at most two lanes, and only where step 33's Files lines don't overlap: one maintainer reviews every merge.
 
 The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py`, and 48 (`scriptdialog.py`, `scriptform.py`) shares no file with 46 or 47 but needs 45, so it may run in a second tab after 45. 46 and 47 also share `shell.py` with 44, which waits until they are done.
+
+Step 50 (remove MCP) touches files across both lanes, so it runs alone, after 44 and before the lanes start.
 
 ## Risks in the code the plan works around
 
@@ -874,7 +895,7 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 18 B2 Time left | done (d518218): time left from the median of the last 10 ok runs (from 3) on the Running list, Activity bar, status bar, detail pane, tray tooltip and MCP get_run; OP-22, TW-29, TW-28 added; retrying-step state not seen |
 | 19 B3 Stats | — |
 | 20 C1 Keep each run's output | — |
-| 21 C1 + #32 Agents read history, progress | — |
+| 21 C1 + #32 Agents read history, progress | not needed: MCP is removed (step 50), maintainer's decision 2026-12-24 |
 | 22 #32 CLI and agent runs in the window | — |
 | 23 C2 Pipeline parameters | — |
 | 24 C2 Passing a value between steps | — |
@@ -902,4 +923,5 @@ The UI refresh (45–49) runs on `main`, not in lanes: 46 and 47 share `shell.py
 | 46 UI U3 Header, pills, base folder, Quick Run | done (`4759c1e`, on `develop`, not pushed, no CI run): + Script split button, All-first pills, base folder in the status bar, Quick Run from the search box; pytest 1713 + 1 skipped, ruff, mypy, qt_smoke, session_smoke, launch_smoke green; reviewed READY TO COMMIT after one fix round; models as on the board; needs a human: Ctrl+K and hover on a real window; follow-ups: opening Quick Run shifts the list 6 px, a pending suggestion timer can refill a closed bar, step 49's Files line misses the AppHeader README; decided without asking: (1) design stop → design approved as returned; (2) clickable Ctrl+K hint → yes; (3) Enter in search starts Quick Run → no; (4) Ctrl+K where not offered → nothing; (5) Escapes line for the + pill → yes; (6) DESIGN.md DPI and locale → step 49; (7) shorter status message at 480 px → accepted; (8) code commit → yes |
 | 47 UI U4 Output summary when folded | done (`6543757`, on `develop`, not pushed, no CI run): folded bar reads Output, runs and failures; two lines for wide fonts at the minimum width; pytest 1720 + 1 skipped, ruff, mypy, qt_smoke, session_smoke, launch_smoke green; reviewed READY TO COMMIT after one fix round; models as on the board; needs a human: a look at the folded bar on a real window; decided without asking: (1) runs counted → runs still in the panel; (2) "0 failed" → left out; (3) failed in error colour → no; (4) overflow at 480 px → measure, then a second line for wide fonts; (5) summary when open → no; (6) code commit → yes |
 | 48 UI U5 Script dialog | done (`25f6f90`, on `develop`, not pushed, no CI run): one-column script dialog, preset chips, Advanced fold with a one-line summary, scrolling fields over pinned buttons, wheel no longer changes Group or Interpreter; pytest 1727 + 1 skipped, ruff, mypy, qt_smoke, session_smoke, launch_smoke, real_data_smoke green; reviewed READY TO COMMIT after one fix round (scroll to the missing field; 1 px accent focus border on the Advanced header, Vũ's choice); Tab now leaves the Environment box; built in a separate worktree; models as on the board; needs a human on a real window: wheel over Group, hover, 100% scaling, drag taller and stays on screen, chip double-click and arrows, screen reader; follow-ups: Enter in Parameters also saves the dialog, step 49 also updates `FormControls/README.md` and `docs/tutorial/02-adding-a-script.md` |
+| 50 Remove MCP | — |
 | 49 UI U6 Docs and screenshots | done (`43b2904`, on `develop`, not pushed, no CI run): tutorial pages and all 32 screenshots, README rows, DESIGN.md and the design system match the refreshed UI; skill moved back under `.claude/skills/` with `disable-model-invocation`; Files line widened by Vũ to the component docs and previews, accessibility.md, three README rows and the skill's SKILL.md; pytest 1727 + 1 skipped, ruff, mypy, qt_smoke, build.py --check green; reviewed READY TO COMMIT after one fix round; models as on the board; needs a human: a look at the new screenshots, the design previews were not rendered; follow-ups: README.md:21 "green play button", BEHAVIOUR.md:41 puts the rail on the right, tutorial Help menu lists one entry of five, KindTag and StatusBar docs and other previews partly stale, light patches in the maximised status bar, verify.py cannot run `VAR=x cmd` lines on Windows |

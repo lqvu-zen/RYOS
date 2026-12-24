@@ -1,6 +1,6 @@
 # RYOS: project status
 
-Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-24 13:50 (UTC+7).
+Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-24 14:00 (UTC+7).
 
 ## Roles
 
@@ -24,14 +24,14 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | Release | What | Plan |
 |---|---|---|
 | **2.3.1** (✅ published 2026-10-14) | #26, #27, #29, #30, #31 fixes; behaviour map; publisher details; expose a group; Suggest a feature; release test phase | `docs/archive/release-2.3.1.md` |
-| **2.4** (in progress, 34 of 49 steps done or closed) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** agents read history and logs, more pipeline logic · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
+| **2.4** (in progress, 35 of 50 steps done, closed or dropped) | Fixes OP-15, GR-33, SM-16 · **A** self-update · backlog · **B** failure patterns, time left, stats · **C** run output kept, CLI runs in the window, more pipeline logic · MCP removed (step 50) · **D** secrets, file triggers · steps 31–36: how the team works | `docs/plans/release-2.4.0.md` (steps 1–30 approved 2026-10-14; 31–36 added 2026-10-19) |
 
 ## Where we are (2026-12-24)
 
 - **Releases:** v2.3.1 is the latest (2026-10-14). v2.4.0-rc1 is a pre-release (2026-10-21, `6b9d12e`), the first signed one; Vũ's checklist on it is all ticked.
 - **`main`:** CI green on `166cb4c`; nightly frozen builds green (last 12-23).
 - **`develop`:** 2.4 work now sits on a local `develop` branch, 23 commits ahead of `main`, not pushed, no CI run; `.claude/devflow.md` still says commits go straight to `main`.
-- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13) is in progress; next open is **19** (stats).
+- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13) is in progress; next after it is **50** (remove MCP), then **19** (stats).
 - **2.4 up to 12-23:** 30 of 49 steps were done or closed. Landed since 12-15: **18** time left (`d518218`; the retrying-step state not seen) and **45** UI U1, Fusion and 6 px corners (`12755d7`). **33** (the plan as a graph) is still in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
 - **UI refresh:** U2 landed in `57ed4b7` (PR #37, 12-11); U1 and U3–U6 are 2.4 steps 45–49 (45 done), brief `docs/plans/release-2.4.0-ui-brief.md` (was `ui-refresh.md`). R6–R12 approved as drafted (12-15).
 - **Known gaps:** self-update has not yet run rc → rc against real GitHub (step 29); `session_smoke` and `swap` treat a path's 8.3 short and long forms as different; the maximised-layout hang (#33, #35) closed as CNR, with logging in place if it returns.
@@ -43,7 +43,9 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | 1–18, 31, 32, 34, 35, 37–43, 45–49 | Fixes, part A self-update, rc1, harness, backlog, frozen CI, failure patterns, time left, UI refresh | ✅ (hashes in the plan's Status table) |
 | 33 | The plan as a graph | in progress |
 | 44 | Fix SM-13 | in progress |
-| 19–24, 36 | B and C; type checks alongside | — (next: 19) |
+| 50 | Remove MCP, `RYOS-windows-ai.zip` and `RYOS-agent.zip` | — (next, after 44) |
+| 19, 20, 22–24, 36 | B and C; type checks alongside | — (after 50) |
+| 21 | Agents read history | dropped with MCP |
 | 25–28 | D: secrets, then triggers | — |
 | 29, 30 | Test phase (two RC-to-RC updates); release | — |
 
@@ -65,7 +67,7 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 | 35 | App stuck in fullscreen (maximised) again; Task Manager shows six RYOS processes (2.4.0-rc1, windows-ai, compact). No steps; the log ends with normal runs, no error. | 2.4 step 41 closed as CNR (11-05); defects A and B fixed in `a5f5547`; issue still open on GitHub |
 | 34 | Suggestion: create a script from text only, without a .bat or .ps1 file (2.4.0-rc1) | after 2.4 (12-23); in no plan yet; issue open |
 | 33 | App stuck after right-click > Edit on a pipeline in the maximised layout (2.3.1, windows-ai, compact). Log has no error. | 2.4 step 41 closed as CNR (as #35); issue still open on GitHub |
-| 32 | Suggestion: check a run's status from MCP (a long pipeline looked hung to Claude); owner adds "anything to show in the RYOS app?" | 2.4 steps 20 (keep run output), 21 (agents read history, progress) and 22 (CLI and agent runs show in the window) |
+| 32 | Suggestion: check a run's status from MCP (a long pipeline looked hung to Claude); owner adds "anything to show in the RYOS app?" | 2.4 steps 20 (keep run output) and 22 (CLI runs show in the window); the MCP half goes with step 50 |
 
 Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by step 42 (`44b91e0`).
 
@@ -73,10 +75,11 @@ Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by ste
 
 - **Parked: a license.** Revisit if someone wants to contribute or reuse the code, or for code signing.
 - **Parked: Windows code signing.** Needs an OSI license first. The cheapest fit is then Certum Open Source in the cloud, about €49 a year.
-- **Dropped:** phone notifications, running RYOS from the phone, the `adb` "device plugged in" trigger, and a group-level "always exposed" flag.
+- **Dropped:** phone notifications, running RYOS from the phone, the `adb` "device plugged in" trigger, and a group-level "always exposed" flag. MCP, with the `windows-ai` and `agent` downloads (2026-12-24, step 50).
 
 ## Decision log
 
+- 2026-12-24 14:00: **MCP is dropped in 2.4** (Vũ): not really useful. It is removed before 2.4 ships self-update (step 50, after 44 and before 19), with `RYOS-windows-ai.zip` and `RYOS-agent.zip`; `ryos-cli` stays; step 21 is dropped. This ends the four-zip lineup of 10-08 and the fixed-variant-ID rule for those two.
 - 2026-12-23 22:16: **#34 (create a script from text only) goes after 2.4** (Vũ): not part of 2.4's scope; it waits for the next release plan.
 - 2026-12-15 14:56: **A minimal model board** (Vũ): designer (features) Sonnet, medium; tester Sonnet, medium; project-manager readers Haiku; brainstorm voices Sonnet, medium; every tab's orchestrator Sonnet, medium (this one included). Unchanged: locator Haiku, implementer Sonnet, medium, and at their floors the diagnosis, escalated implementer, reviewer and planner on Opus, medium. The Opus reviewer is what keeps it effective; a risky step can still take Opus with a `**Model:**` line. The board lives in `.claude/devflow.json`, so a coding tab makes the change.
 - 2026-12-15 14:53: **UI refresh decisions R6–R12 approved as drafted** (Vũ): 6 px radius, split `+ Script`, pills All–groups–+, base folder in the status bar, Quick Run from the search box, the folded output summary, the four-field script dialog with Advanced. Clears step 45's Gate.
