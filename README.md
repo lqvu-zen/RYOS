@@ -23,7 +23,7 @@ Built with Python + Qt (PySide6). Ships as a standalone `.exe` (no Python requir
 - **Groups** — pills across the top, each with its own base folder; rename, clone, export or reorder them.
 - **Pipelines** — chain scripts in order, run steps side by side, and decide per step whether a failure stops the pipeline, how many retries it gets, and whether it runs only after a failure (clean-up) or only if nothing failed.
 - **Parameter presets** — save argument sets per script and pick one from the row before running; or have RYOS ask each run.
-- **Schedules and run history** — run anything every N minutes, daily or on chosen days, with catch-up rules; look back at every run.
+- **Schedules and run history** — run anything every N minutes, daily or on chosen days, with catch-up rules; look back at every run, with success rate, usual time and the step that fails most.
 - **Quick Run** — type a filename (with suggestions) to run any script in a group's folder without adding it first.
 - **Maximised layout** — maximise the window and the list moves left while the chosen script or pipeline, its presets, steps and output fill the right.
 - **Tabbed output** — live output per run, **errors in red**, find, errors-only, copy or save any tab.

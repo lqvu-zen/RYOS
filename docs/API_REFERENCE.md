@@ -413,13 +413,31 @@ module never touches the database.
 | --- | --- | --- |
 | `parse_stamp(value)` | `datetime \| None` | Tolerant ISO parse. |
 | `format_when(started_at)` | `str` | Relative-ish timestamp for the list. |
-| `format_duration(started_at, finished_at)` | `str` | e.g. `"1m 05s"`; blank when still running. |
+| `format_duration(started_at, finished_at)` | `str` | e.g. `"1m 05s"`; `—` when still running. |
 | `format_status(status)` | `str` | Status with its mark (`✓` / `✕` / `·`). |
-| `format_exit_code(exit_code)` | `str` | Blank when `None`. |
+| `format_exit_code(exit_code)` | `str` | `—` when `None`. |
 | `describe(row)` | `str` | One-line summary of a run. |
 | `format_run_row(row)` | `str` | A fixed-width row for the monospaced list. |
 | `header_row()` | `str` | The matching column header. |
-| `summarize(rows)` | `str` | Totals line (runs, failures, time). |
+| `summarize(rows)` | `str` | Totals line (runs, passed, failed, stopped). |
+
+---
+
+## `ryos.stats`
+
+Run statistics from history, shown in the History view, the maximised pane and
+`ryos history --stats`. Only an item's own runs count, the newest `LIMIT = 200`.
+
+| Function | Returns | Purpose |
+| --- | --- | --- |
+| `for_item(db, kind, item_id)` | `Stats` | Reads one script's or pipeline's runs, and a pipeline's failed steps. |
+| `compute(runs, failed_steps=())` | `Stats` | The same from `db.list_runs()` rows. |
+| `success_percent(passed, failed)` | `int \| None` | Whole percent; 0 and 100 only when exact. `None` with nothing finished. |
+| `trend(rows)` | `Trend \| None` | Newer half of the last 20 successful runs against the older; `None` under 6. |
+| `fails_most(step_rows)` | `StepFailures \| None` | The step with the most failed rows; a tie goes to the latest failure. |
+| `facts(stats)` | `list[tuple[str, str]]` | (label, value) pairs; empty with nothing finished. |
+| `summary_line(stats)` | `str` | The facts on one line. |
+| `as_dict(stats)` | `dict` | The `--stats --json` figures. |
 
 ---
 

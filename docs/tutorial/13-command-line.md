@@ -12,6 +12,7 @@ ryos-cli run Tools/backup             run a script and show its output as it goe
 ryos-cli run Tools/backup --preset full
 ryos-cli pipeline Release/ship        run a pipeline, every step
 ryos-cli history                      what has run, and who started it
+ryos-cli history Tools/backup --stats how often it passes and how long it takes
 ```
 
 **Naming one.** Use the name the row shows, or `group/name` when the same name is in more than one group. RYOS refuses an ambiguous name and lists the ones you might mean. `ryos-cli list` shows each one's full name and its number (`#12`), which also works.
@@ -35,6 +36,14 @@ ryos-cli history                      what has run, and who started it
 | 130 | You pressed **Ctrl+C**; the run was stopped first. |
 
 Runs from the command line are in **Run history** like any other; its **BY** column says who started each one (You, Schedule, CLI…).
+
+**Statistics.** `--stats` prints the figures of one script, or of one pipeline with `--pipeline`, instead of its runs: the success rate, the usual time and, for a pipeline, the step that fails most ([what they mean](07-schedules-and-history.md#look-back-at-runs)). Add `--json` to get them as one object.
+
+```text
+ryos-cli history Release/ship --pipeline --stats
+Success rate: 50%, 2 of 4 finished runs
+Fails most: step 2 build, 3 times
+```
 
 ## Managing scripts
 

@@ -47,6 +47,7 @@ uv run ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [
 uv run ryos edit <script> ... | remove <script>
 uv run ryos list --group <group>                     # only what is in that group
 uv run ryos preset add|remove <script> <label> [--params="..."] | history [<script>] [--json]
+uv run ryos history <item> --stats [--pipeline] [--json]   # success rate, usual time, step that fails most
 uv run ryos verify <zip>         # a zip downloaded by hand; SHA256SUMS.txt and its .sig beside it
 uv run ryos update [--rollback] [--yes]   # install the newer release (or go back) once it ends; refused from source
 ```
@@ -95,6 +96,7 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | Firing due schedules (shared sweep)            | `ryos/schedule_runner.py` |
 | Run-history formatting                         | `ryos/history.py`       |
 | Time left from history (median of ok runs)     | `ryos/estimate.py`      |
+| Run statistics: success rate, trend, failing step | `ryos/stats.py`      |
 | Failure patterns: rules, matching, wording     | `ryos/failurepatterns.py` |
 | Card search / filtering                        | `ryos/search.py`        |
 | Group ordering and collapse state              | `ryos/grouping.py`      |

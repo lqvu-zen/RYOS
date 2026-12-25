@@ -19,6 +19,14 @@ Right-click → **Run history…** lists every recorded run, newest first: when,
 
 ![The run history of Say hello: a summary line, then columns WHEN, STATUS, TOOK, EXIT, BY and WHAT with two runs marked ✓ OK, one by a pipeline and one by you; Clear history… and Close](images/07-history.png)
 
+Under the summary line, RYOS says how the script or pipeline has been doing:
+
+- **Success rate:** passed runs out of those that passed or failed. Stopped runs are left out.
+- **Usual time:** how long a successful run takes (the middle one of the last 10, shown from 3). With 6 or more successful runs it also says whether it has lately been **slower**, **faster** or **steady**.
+- **Fails most:** for a pipeline, the step that has failed most often. Each failed retry counts.
+
+The figures cover the last 200 runs. A script's runs as a pipeline step are listed but not counted in them, so the success rate can speak of fewer runs than the line above it. [Maximised](09-maximised-layout.md), the same figures are also in the item's Overview.
+
 **Clear history…** deletes this script's or pipeline's history, after asking. Old history is trimmed by itself: **Options → Options… → Output → Keep run history for (days)**.
 
 ---
