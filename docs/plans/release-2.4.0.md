@@ -377,6 +377,8 @@ _Needed by C1 and #32; P13._ Every run's output is written to `%APPDATA%\RYOS\ru
 **Needs:** —
 **Escalation:** DB and threading: Opus at medium.
 
+**Tried:** (2026-12-25) the approved design built as planned (new `ryos/runoutput.py`, migration 12): pytest 1725 passed, 1 failed (`TestDocsMatchTheCode::test_every_public_scriptdb_method_is_documented`), ruff, mypy, `qt_smoke`, `launch_smoke`, `session_smoke` and `real_data_smoke` passed.
+
 ### 21 — C1 + #32: agents read history and logs, and see a run's progress
 **Dropped 2026-12-24:** MCP is removed in 2.4 (step 50). Don't build this step.
 _Brief, part C1; issue #32 (a long pipeline looked hung to Claude)._ Read-only MCP tools:
@@ -898,7 +900,7 @@ Step 50 (remove MCP) touches files across both lanes, so it runs alone, after 44
 | 17 B1 Failure patterns: editor, highlights | done 2026-12-05 (74a085e, CI green): script dialog box and common-set tick (a bad or empty-line-matching regex refused with its line); matched lines highlighted (`error_line` / `warning_line` from the reader thread), kept by Errors only; `ryos-cli edit --fail-on / --no-fail-on / --fail-on-common`; clone, copy and export (version 7) carry the rules; PR-13, `test_cli::TestEditRemoveExpose`, `qt_smoke::check_failure_highlights`. Reviewer suggestions not done: `--fail-on` accepts a blank or multi-line pattern; import does not check patterns from a file. Highlights seen off screen only. Not run: a frozen build |
 | 18 B2 Time left | done (d518218): time left from the median of the last 10 ok runs (from 3) on the Running list, Activity bar, status bar, detail pane, tray tooltip and MCP get_run; OP-22, TW-29, TW-28 added; retrying-step state not seen |
 | 19 B3 Stats | done (c0fd259, CI green): success rate, usual time with trend and the step that fails most, in the History dialog and tab, the maximised pane and `history --stats`; HI-10 added; `pyproject.toml` mypy line allowed by Vũ; not seen on a real screen; `CLAUDE.md`, API reference and tutorial not updated; models as the board says |
-| 20 C1 Keep each run's output | in progress (2026-12-25 08:23) |
+| 20 C1 Keep each run's output | stopped (2026-12-25 09:00): built but uncommitted in the working tree; one test red because the new `ScriptDB.run_outputs` and `sweep_outputs` are not in `docs/API_REFERENCE.md` (the design kept that file out of bounds); left: Vũ's yes for those lines, checks, review, commit; see Tried |
 | 21 C1 + #32 Agents read history, progress | not needed: MCP is removed (step 50), maintainer's decision 2026-12-24 |
 | 22 #32 CLI and agent runs in the window | — |
 | 23 C2 Pipeline parameters | — |
