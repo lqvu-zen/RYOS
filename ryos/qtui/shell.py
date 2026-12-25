@@ -24,6 +24,7 @@ still lacks is listed in docs/archive/qt-migration.md under "Parity".
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 
 from pathlib import Path
@@ -39,8 +40,9 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
 
 from .. import activity, basefolder, bugreport, buildinfo, estimate, stats, suggestion
 from .. import (__version__, cardmenu, cardstyle, configio, detail, grouping,
-               notifications, outputpanel, pipelinesteps, screens, scriptform,
-               search, sections, selection, selfupdate, swap, traypolicy, updates)
+               liveruns, notifications, outputpanel, pipelinesteps, runoutput,
+               screens, scriptform, search, sections, selection, selfupdate,
+               swap, traypolicy, updates)
 from . import placement
 from ..themes import REFERENCE, readable_highlight, step_colour
 from .cards import PipelineCard, ScriptCard
@@ -58,6 +60,18 @@ from .stylesheet import drawn_colors, output_line_colors, stylesheet
 from . import icons
 from .icons import IconButton, IconLabel
 from .widgets import FlowLayout, literal, set_tooltip
+
+
+class LiveOutput:
+    """What the window has read so far of a command-line run's saved output."""
+
+    def __init__(self, run, path: Path) -> None:
+        self.run = run
+        self.tail = runoutput.Tail(path)
+        self.filled = False
+        self.message = ""
+        self.unreadable = False
+
 
 class OutputPane(QWidget):
     """One output tab: its lines, coloured by tag, found in, and filtered.
@@ -480,6 +494,11 @@ class MainWindow(QMainWindow):
         # (kind, id) -> the output tab of its latest run, for "Open output".
         self._latest_tab: dict[tuple, str] = {}
         self._bridge = None
+        self._live: liveruns.LiveRuns | None = None
+        self._live_timer: QTimer | None = None
+        self._live_outputs: dict[str, LiveOutput] = {}
+        self._live_ended: list = []
+        self._live_refresh_owed = False
         self.quick_run_bars: dict[str, QuickRunBar] = {}
         self._qr_index = None
         self._db = None
@@ -510,7 +529,8 @@ class MainWindow(QMainWindow):
                     self._settings.get("window_height", 640))
         self.setStyleSheet(stylesheet(self._palette))
 
-        self.running = RunningSection(self._palette, on_stop=self._stop_job)
+        self.running = RunningSection(self._palette, on_stop=self._stop_job,
+                                      on_output=self._show_live_output)
 
         self._menu_icons: list = []
         self.setMenuWidget(self._build_header())
@@ -603,7 +623,7 @@ class MainWindow(QMainWindow):
         self.group_tabs.currentChanged.connect(lambda _i: self._sync_group_context())
         self._quick_run_shortcut = QShortcut(QKeySequence("Ctrl+K"), self)
         self._quick_run_shortcut.activated.connect(self.open_quick_run)
-        self.running.changed.connect(lambda _n: self.refresh_activity())
+        self.running.changed.connect(self._on_running_changed)
         self.running.ticked.connect(self._tick_running)
         self._build_menu()
         # Files dropped anywhere on the window become scripts, as in Tk.
@@ -897,8 +917,7 @@ class MainWindow(QMainWindow):
 
     def _sync_output_summary(self) -> None:
         if not self.output_expanded:
-            running = ([j.tab_key for j in self._bridge.registry.all()]
-                       if self._bridge is not None else [])
+            running = [j.tab_key for j in self._all_runs()]
             runs, failed = outputpanel.run_counts(
                 list(self._output_tabs), running, self._run_outcomes)
             self.output_title.setText(outputpanel.folded_summary(runs, failed))
@@ -992,8 +1011,7 @@ class MainWindow(QMainWindow):
     def close_all_output(self) -> None:
         """Close every tab but All and those still running; take only
         finished runs' lines out of All."""
-        running = ([j.tab_key for j in self._bridge.registry.all()]
-                   if self._bridge is not None else [])
+        running = [j.tab_key for j in self._all_runs()]
         for key in outputpanel.closable(list(self._output_tabs), running):
             self._close_output_key(key)
         self._output_tabs[outputpanel.ALL].keep_runs(running)
@@ -2360,6 +2378,7 @@ class MainWindow(QMainWindow):
             while True:
                 verb = self._instance.signals.get_nowait()
                 if traypolicy.is_reload(verb):
+                    self._poll_live_runs()
                     self._refresh_card_statuses()
                     continue
                 if traypolicy.is_rebuild(verb):
@@ -2377,17 +2396,16 @@ class MainWindow(QMainWindow):
         if self._tray is not None and self._bridge is not None:
             from datetime import datetime
             now = datetime.now()
-            jobs = self._bridge.registry.all()
+            jobs = self._all_runs()
             self._tray.set_jobs(
-                [(j.job_id, j.name) for j in jobs],
+                [(j.job_id, liveruns.label(j) if j.job_id < 0 else j.name)
+                 for j in jobs],
                 notes={j.job_id: estimate.time_left(
                     j.usual_seconds, (now - j.start_time).total_seconds())
                     for j in jobs})
 
     def _own_job_of(self, kind: str, item_id: int):
-        if self._bridge is None:
-            return None
-        for job in self._bridge.registry.all():
+        for job in self._all_runs():
             if kind == cardmenu.PIPELINE:
                 if job.kind == "pipeline" and job.pipeline_id == item_id:
                     return job
@@ -2397,13 +2415,12 @@ class MainWindow(QMainWindow):
 
     def _status_line(self) -> str:
         left = ""
-        if self._bridge is not None:
-            jobs = self._bridge.registry.all()
-            if len(jobs) == 1:
-                from datetime import datetime
-                left = estimate.time_left(
-                    jobs[0].usual_seconds,
-                    (datetime.now() - jobs[0].start_time).total_seconds())
+        jobs = self._all_runs()
+        if len(jobs) == 1:
+            from datetime import datetime
+            left = estimate.time_left(
+                jobs[0].usual_seconds,
+                (datetime.now() - jobs[0].start_time).total_seconds())
         return activity.summary(self.running.count, self._next_up, left)
 
     def _tick_running(self) -> None:
@@ -2476,6 +2493,10 @@ class MainWindow(QMainWindow):
     def show_job_from_tray(self, job_id: int) -> None:
         """Restore the window and bring a job's output tab forward."""
         self.restore_from_tray()
+        run = self._live.get(job_id) if self._live is not None else None
+        if run is not None:
+            self._show_live_output(run)
+            return
         job = self._bridge.registry.get(job_id) if self._bridge else None
         if job is not None and job.tab_key in self._output_tabs:
             self.set_output_expanded(True)
@@ -2530,6 +2551,8 @@ class MainWindow(QMainWindow):
     def _shut_down(self) -> None:
         if self._bridge is not None:
             self._bridge.stop()             # terminates what is still running
+        if self._live_timer is not None:
+            self._live_timer.stop()
         grouping.remember_group(self._settings, self.current_group())
         if self._settings.get("remember_window_geometry", True):
             geometry = (self.geometry_string()
@@ -3338,6 +3361,138 @@ class MainWindow(QMainWindow):
         bridge.started.connect(self._update_on_job_change)
         bridge.finished.connect(self._update_on_job_change)
 
+    def attach_live_runs(self, folder: Path, interval_ms: int = 1000) -> None:
+        """Show the runs other processes keep a live record of in ``folder``."""
+        self._live = liveruns.LiveRuns(folder)
+        self._live_timer = QTimer(self)
+        self._live_timer.setInterval(interval_ms)
+        self._live_timer.timeout.connect(self._poll_live_runs)
+        self._live_timer.start()
+        self._poll_live_runs()
+
+    def _all_runs(self) -> list:
+        """This window's runs, then the command line's."""
+        own = self._bridge.registry.all() if self._bridge is not None else []
+        return [*own, *(self._live.all() if self._live is not None else [])]
+
+    def _poll_live_runs(self) -> None:
+        if self._live is None:
+            return
+        before = self._live.all()
+        if self._live.poll():
+            self.running.show_elsewhere(self._live.all())
+            self._live_ended += [run for run in before
+                                 if self._live.get(run.job_id) is None]
+            self._live_refresh_owed = True
+        if self._live_refresh_owed:
+            self._live_refresh_owed = not self._refresh_after_live_change()
+        for key in list(self._live_outputs):
+            self._feed_live_output(key)
+
+    def _on_running_changed(self, _count: int) -> None:
+        try:
+            self.refresh_activity()
+        except sqlite3.Error:
+            self._live_refresh_owed = True
+
+    def _refresh_after_live_change(self) -> bool:
+        """Bring the summary, the cards and the tray up to date; False when the
+        database could not be read, so the next poll tries again."""
+        done = True
+        for refresh in (self._take_live_outcomes, self._refresh_card_statuses):
+            try:
+                refresh()
+            except sqlite3.Error:
+                done = False
+        self._sync_output_summary()
+        self._sync_tray()
+        return done
+
+    def _take_live_outcomes(self) -> None:
+        while self._live_ended:
+            self._take_live_outcome(self._live_ended[0])
+            del self._live_ended[0]
+
+    def _take_live_outcome(self, run) -> None:
+        """How a command-line run with an open tab ended, from its history row."""
+        if self._db is None or run.tab_key not in self._output_tabs:
+            return
+        rows = self._db.list_runs(script_id=run.script_id,
+                                  pipeline_id=run.pipeline_id, kinds=(run.kind,))
+        keys = self._db.run_outputs([row[0] for row in rows])
+        for row in rows:
+            if keys.get(row[0]) == run.output_key:
+                self._run_outcomes[run.tab_key] = row[7]
+                return
+
+    def _show_live_output(self, run) -> None:
+        """Open a command-line run's output, or bring its open tab forward."""
+        runs_dir = self._db.runs_dir if self._db is not None else None
+        if run.output_key is None or runs_dir is None:
+            self.statusBar().showMessage(outputpanel.OUTPUT_NOT_SAVED)
+            return
+        key = run.tab_key
+        item = run.pipeline_id if run.kind == cardmenu.PIPELINE else run.script_id
+        if key not in self._output_tabs:
+            rec, _group = self._records.get((run.kind, item), ({}, ""))
+            pane = self.add_output_tab(key, rec.get("name") or run.name)
+            if run.kind == cardmenu.PIPELINE:
+                self.output_tabs.setTabIcon(
+                    self.output_tabs.indexOf(pane),
+                    icons.icon("bolt", icons.role_colors(self._palette)["pipe"], 14))
+            self._live_outputs[key] = LiveOutput(
+                run, runoutput.path_for(runs_dir, run.output_key))
+        self._latest_tab[(run.kind, item)] = key
+        if key in self._live_outputs:
+            self._feed_live_output(key)
+        if self.workspace:
+            self._open_from_activity(run.kind, item, detail.OUTPUT_TAB)
+            self.detail.show_tab(detail.OUTPUT_TAB)
+        else:
+            self.set_output_expanded(True)
+        self.output_tabs.setCurrentWidget(self._output_tabs[key])
+
+    def _feed_live_output(self, key: str) -> None:
+        """Add what a command-line run has written since the last look."""
+        pane = self._output_tabs.get(key)
+        if pane is None:
+            del self._live_outputs[key]
+            return
+        out = self._live_outputs[key]
+        ended = self._live is None or self._live.get(out.run.job_id) is None
+        restarted, text = out.tail.read(final=ended)
+        changed = restarted or bool(text)
+        unreadable = out.tail.state == runoutput.UNREADABLE
+        if unreadable and out.filled and not out.unreadable:
+            self.statusBar().showMessage(
+                f"{outputpanel.OUTPUT_UNREADABLE} {out.tail.path}")
+        out.unreadable = unreadable
+        if restarted:
+            pane.clear()
+            out.filled = False
+            out.message = ""
+        max_lines = self._settings.get("max_output_lines", 2000)
+        scroll = self._settings.get("auto_scroll_output", True)
+        if text:
+            if out.message:
+                pane.clear()
+                out.message = ""
+            out.filled = True
+            pane.append(outputpanel.newest_lines(text, max_lines), max_lines,
+                        scroll=scroll, source=key)
+        elif not out.filled:
+            message = outputpanel.live_output_message(
+                out.tail.state, ended=ended, path=out.tail.path)
+            if message != out.message:
+                pane.clear()
+                pane.append(message, max_lines, scroll=scroll, tag="info", source=key)
+                out.message = message
+                changed = True
+        if changed and self.output_find.text() and pane is self.active_output_pane():
+            self._output_search_timer.start()
+        if ended and not unreadable:
+            del self._live_outputs[key]
+
     def _on_job_started(self, job) -> None:
         for key in outputpanel.cleared_when_run_starts(
                 self._output_tabs,
@@ -3410,9 +3565,7 @@ class MainWindow(QMainWindow):
 
     def _live_statuses(self) -> dict:
         """Running / retrying, by card key, for whatever is in flight."""
-        if getattr(self, "_bridge", None) is None:
-            return {}
-        return live_statuses(self._bridge.registry.all())
+        return live_statuses(self._all_runs())
 
     def _stop_item(self, kind: str, item_id: int) -> None:
         """Stop the runs of this item's own: a row's Run pressed as Stop."""

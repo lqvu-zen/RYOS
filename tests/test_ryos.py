@@ -10590,6 +10590,16 @@ class TestOverviewCards(unittest.TestCase):
                          "Running since 14:03:09  ·  1m 05s  ·  usually 30s"
                          "  ·  taking longer than usual")
 
+    def test_running_line_with_a_note(self):
+        dt = __import__("datetime").datetime
+        start = dt(2026, 10, 5, 14, 3, 9)
+        now = dt(2026, 10, 5, 14, 4, 14)
+        self.assertEqual(detail.running_line(start, now, None, "CLI"),
+                         "Running since 14:03:09  ·  1m 05s  ·  CLI")
+        self.assertEqual(detail.running_line(start, now, 30, "CLI  ·  quiet for 1 min"),
+                         "Running since 14:03:09  ·  1m 05s  ·  CLI  ·  quiet for 1 min"
+                         "  ·  usually 30s  ·  taking longer than usual")
+
     def test_the_last_run_box(self):
         self.assertIsNone(detail.last_run_lines(None, self.NOW))
         ok = (1, 5, None, "script", "a", "2026-10-05T21:09:00", "2026-10-05T21:09:12",
@@ -12254,3 +12264,307 @@ class TestRunOutputStorage(unittest.TestCase):
 
     def test_a_missing_folder_is_nothing_to_tidy(self):
         self.assertEqual(runoutput.sweep(self.tmp / "none", set(), self.now), 0)
+
+
+class TestOutputTail(unittest.TestCase):
+    """Following a run's saved output file while another process writes it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "20261224-101500-0a1b2c3d.txt"
+        self.tail = runoutput.Tail(self.path)
+
+    def test_only_new_whole_lines(self):
+        self.path.write_bytes(b"one\ntw")
+        self.assertEqual(self.tail.read(), (False, "one\n"))
+        self.assertEqual(self.tail.read(), (False, ""))
+        self.path.write_bytes(b"one\ntwo caf\xc3\xa9\nthr")
+        self.assertEqual(self.tail.read(), (False, "two caf\u00e9\n"))
+
+    def test_the_held_line_comes_at_the_end(self):
+        self.path.write_bytes(b"one\nPress any key")
+        self.assertEqual(self.tail.read(), (False, "one\n"))
+        self.assertEqual(self.tail.read(final=True), (False, "Press any key"))
+
+    def test_it_starts_over_when_the_file_is_cut(self):
+        out = runoutput.RunOutput(self.path, 400)
+        self.addCleanup(out.close)
+        out.write("".join(f"line {i:03}\n" for i in range(80)))
+        out.flush()
+        self.assertEqual(self.tail.read()[1].splitlines()[-1], "line 079")
+        out.write("".join(f"line {i:03}\n" for i in range(80, 100)))
+        out.flush()
+        restarted, text = self.tail.read()
+        self.assertTrue(restarted)
+        self.assertTrue(text.startswith("[Earlier output was dropped"), text)
+        self.assertEqual(text.splitlines()[-1], "line 099")
+        self.assertEqual(self.tail.read(), (False, ""))
+
+    def test_a_cut_file_that_grew_back_starts_over(self):
+        self.path.write_bytes(b"old line\n" * 4)
+        self.tail.read()
+        self.path.write_bytes(b"new line\n" * 9)
+        self.assertEqual(self.tail.read(), (True, "new line\n" * 9))
+
+    def test_missing_and_unreadable_are_told_apart(self):
+        self.assertEqual(self.tail.read(), (False, ""))
+        self.assertEqual(self.tail.state, runoutput.MISSING)
+        self.path.mkdir()
+        self.assertEqual(self.tail.read(), (False, ""))
+        self.assertEqual(self.tail.state, runoutput.UNREADABLE)
+        self.path.rmdir()
+        self.path.write_bytes(b"back\n")
+        self.assertEqual(self.tail.read(), (False, "back\n"))
+        self.assertEqual(self.tail.state, runoutput.READ)
+
+    def test_what_the_tab_says(self):
+        say = outputpanel.live_output_message
+        self.assertEqual(say(runoutput.MISSING, ended=False, path="p"), "No output yet.")
+        self.assertEqual(say(runoutput.READ, ended=False, path="p"), "No output yet.")
+        self.assertEqual(say(runoutput.MISSING, ended=True, path="p"),
+                         "This run saved no output.")
+        for ended in (False, True):
+            self.assertEqual(say(runoutput.UNREADABLE, ended=ended, path="p"),
+                             "RYOS could not read this run's output.\np")
+
+    def test_only_the_newest_lines_are_drawn(self):
+        self.assertEqual(outputpanel.newest_lines("a\nb\nc\n", 2), "b\nc\n")
+        self.assertEqual(outputpanel.newest_lines("a\nb\n", 2), "a\nb\n")
+        self.assertEqual(outputpanel.newest_lines("a\nb\nc", 0), "a\nb\nc")
+
+
+from ryos import liveruns  # noqa: E402
+
+
+class TestLiveRuns(unittest.TestCase):
+    """The records command-line runs keep for the window (ryos/liveruns.py)."""
+
+    KEY = "20261224-101500-0a1b2c3d"
+    HOLDER = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from ryos.jobs import Job
+from ryos.liveruns import LiveRecord
+record = LiveRecord(Path(sys.argv[2]), Job(1, "script", 7, None, "held", "t", "G",
+                                           trigger="cli"))
+print("held", flush=True)
+time.sleep(120)
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name) / "live"
+        self.runs = liveruns.LiveRuns(self.folder)
+
+    def job(self, **kw):
+        return Job(1, "pipeline", None, 5, "ship", "t", "G", trigger="cli", **kw)
+
+    def record(self, job=None):
+        record = liveruns.LiveRecord(self.folder, job or self.job())
+        self.addCleanup(record.close)
+        return record
+
+    def files(self):
+        return sorted(p.name for p in self.folder.iterdir())
+
+    def hold(self, content: bytes):
+        self.folder.mkdir(exist_ok=True)
+        path = self.folder / f"{self.KEY}.json"
+        file = open(path, "w+b", buffering=0)
+        self.addCleanup(file.close)
+        self.assertTrue(liveruns._try_lock(file))
+        self.rewrite(file, content)
+        return file
+
+    @staticmethod
+    def rewrite(file, content: bytes):
+        file.seek(0)
+        file.truncate()
+        file.write(content)
+
+    def content(self, **changes):
+        base = {"format": 1, "kind": "script", "script_id": 7, "pipeline_id": None,
+                "name": "caf\u00e9", "trigger": "cli", "start": "2026-12-24T10:15:00",
+                "usual_seconds": None, "output_key": self.KEY, "last_output": None,
+                "steps": []}
+        return json.dumps({**base, **changes}).encode("utf-8")
+
+    def test_no_folder_is_no_runs(self):
+        self.assertFalse(self.runs.poll())
+        self.assertEqual(self.runs.all(), [])
+
+    def test_a_held_record_is_listed_until_it_is_closed(self):
+        job = self.job(usual_seconds=12.5, output_key=self.KEY)
+        record = self.record(job)
+        self.assertTrue(self.runs.poll())
+        self.assertFalse(self.runs.poll())
+        (run,) = self.runs.all()
+        self.assertEqual((run.kind, run.script_id, run.pipeline_id, run.name, run.trigger,
+                          run.start_time, run.usual_seconds, run.output_key, run.elsewhere),
+                         ("pipeline", None, 5, "ship", "cli", job.start_time, 12.5,
+                          self.KEY, True))
+        self.assertLess(run.job_id, 0)
+        self.assertTrue(run.tab_key.startswith("cli:"))
+        self.assertIs(self.runs.get(run.job_id), run)
+        self.assertEqual(live_statuses([run]), {("pipeline", 5): RUNNING})
+
+        job.name = "ship  \u2014  Step 1/2: build"
+        job.group_pending = {1}
+        job.step_rows = {1: (31, 9, "build")}
+        job.retrying = {1: "1/2"}
+        record.update(job)
+        self.assertTrue(self.runs.poll())
+        self.assertIs(self.runs.all()[0], run)
+        self.assertEqual((run.name, run.retrying), (job.name, {1: "1/2"}))
+        self.assertEqual(live_statuses([run]),
+                         {("pipeline", 5): RETRYING, ("script", 9): RETRYING})
+
+        record.close()
+        self.assertEqual(self.files(), [])
+        self.assertTrue(self.runs.poll())
+        self.assertEqual(self.runs.all(), [])
+
+    def test_the_record_holds_no_parameters_and_no_output(self):
+        job = self.job()
+        job.pipeline_queue = [(1, 2, "s", "p.py", "--token secret")]
+        self.record(job)
+        (path,) = self.folder.iterdir()
+        self.assertEqual(set(json.loads(path.read_bytes())),
+                         {"format", "kind", "script_id", "pipeline_id", "name", "trigger",
+                          "start", "usual_seconds", "output_key", "last_output", "steps"})
+        self.assertNotIn(b"secret", path.read_bytes())
+
+    def test_last_output_is_written_at_most_once_a_second(self):
+        record = self.record()
+        self.runs.poll()
+        (run,) = self.runs.all()
+        first = datetime.datetime(2026, 12, 24, 10, 15, 0)
+        for tenths, seen in ((0, 0), (5, 0), (9, 0), (10, 10)):
+            now = first + datetime.timedelta(milliseconds=100 * tenths)
+            record.heard(now)
+            record.flush(now)
+            self.assertFalse(self.runs.poll())
+            self.assertEqual(run.last_output_at,
+                             first + datetime.timedelta(milliseconds=100 * seen))
+
+    def test_a_killed_process_takes_its_run_with_it(self):
+        env = {**os.environ, "APPDATA": str(self.folder.parent / "appdata"),
+               "LOCALAPPDATA": str(self.folder.parent / "local")}
+        root = str(Path(__file__).resolve().parents[1])
+        owner = subprocess.Popen([sys.executable, "-c", self.HOLDER, root, str(self.folder)],
+                                 stdout=subprocess.PIPE, text=True, env=env)
+        self.addCleanup(owner.stdout.close)
+        self.addCleanup(owner.wait)
+        self.addCleanup(owner.kill)
+        self.assertEqual(owner.stdout.readline().strip(), "held")
+        self.runs.poll()
+        self.assertEqual([r.name for r in self.runs.all()], ["held"])
+        owner.kill()
+        owner.wait()
+        deadline = time.monotonic() + 10
+        while not (changed := self.runs.poll()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(changed)
+        self.assertEqual(self.runs.all(), [])
+        self.assertEqual(self.files(), [])
+
+    def test_torn_json_keeps_the_last_good_copy(self):
+        file = self.hold(self.content())
+        self.assertTrue(self.runs.poll())
+        self.rewrite(file, self.content(name="changed")[:40])
+        self.assertFalse(self.runs.poll())
+        self.assertEqual([r.name for r in self.runs.all()], ["caf\u00e9"])
+        self.rewrite(file, self.content(name="changed"))
+        self.assertTrue(self.runs.poll())
+        self.assertEqual([r.name for r in self.runs.all()], ["changed"])
+
+    def test_malformed_records_are_not_listed(self):
+        file = self.hold(b"{")
+        for content in (b"[]", b"null", b"\xff\xfe", self.content(format=2),
+                        self.content(kind="other"), self.content(start="soon"),
+                        self.content(start="2026-12-24T10:15:00+07:00"),
+                        self.content(usual_seconds=float("nan")),
+                        self.content(steps=[{"token": 1}])):
+            with self.subTest(content=content):
+                self.rewrite(file, content)
+                self.assertFalse(self.runs.poll())
+                self.assertEqual(self.runs.all(), [])
+        self.assertEqual(self.files(), [f"{self.KEY}.json"])
+
+    def test_an_empty_file_is_left_while_new_then_deleted(self):
+        self.folder.mkdir()
+        path = self.folder / f"{self.KEY}.json"
+        path.write_bytes(b"")
+        self.assertFalse(self.runs.poll())
+        self.assertEqual(self.files(), [path.name])
+        old = time.time() - 61
+        os.utime(path, (old, old))
+        self.assertFalse(self.runs.poll())
+        self.assertEqual(self.files(), [])
+
+    def test_other_files_are_left_alone(self):
+        self.folder.mkdir()
+        (self.folder / "notes.json").write_text("{}", encoding="utf-8")
+        self.runs.poll()
+        self.assertEqual(self.files(), ["notes.json"])
+
+    def test_a_bad_output_key_names_no_file(self):
+        file = self.hold(self.content())
+        self.runs.poll()
+        (run,) = self.runs.all()
+        self.assertEqual(run.output_key, self.KEY)
+        for key in ("../../secret", self.KEY + "/x", "", 7):
+            with self.subTest(key=key):
+                self.rewrite(file, self.content(output_key=key))
+                self.runs.poll()
+                self.assertIsNone(run.output_key)
+
+    def test_a_folder_that_cannot_be_written_never_raises(self):
+        blocked = self.folder.parent / "file"
+        blocked.write_text("", encoding="utf-8")
+        with self.assertLogs("ryos.liveruns", "WARNING") as logged:
+            record = liveruns.LiveRecord(blocked, self.job())
+        self.assertEqual(len(logged.records), 1)
+        record.heard(datetime.datetime.now())
+        record.flush(datetime.datetime.now())
+        record.update(self.job())
+        record.close()
+
+    def test_runs_are_listed_oldest_first(self):
+        jobs = [self.job(), self.job(), self.job()]
+        for i, minutes in enumerate((2, 0, 1)):
+            jobs[i].name = f"r{minutes}"
+            jobs[i].start_time = datetime.datetime(2026, 12, 24, 10, minutes, 0)
+            self.record(jobs[i])
+        self.runs.poll()
+        self.assertEqual([r.name for r in self.runs.all()], ["r0", "r1", "r2"])
+
+    def test_the_note_and_labels(self):
+        self.hold(self.content())
+        self.runs.poll()
+        (run,) = self.runs.all()
+        for seconds, text in ((0, "CLI"), (59, "CLI"), (-90, "CLI"),
+                              (60, "CLI  \u00b7  quiet for 1 min"),
+                              (119, "CLI  \u00b7  quiet for 1 min"),
+                              (59 * 60 + 59, "CLI  \u00b7  quiet for 59 min"),
+                              (65 * 60, "CLI  \u00b7  quiet for 1 h 05 min")):
+            with self.subTest(seconds=seconds):
+                now = run.last_output_at + datetime.timedelta(seconds=seconds)
+                self.assertEqual(liveruns.note(run, now), text)
+        self.assertEqual(liveruns.label(run), "CLI: caf\u00e9")
+        self.assertEqual(liveruns.more(3), "and 3 more from the command line")
+
+    def test_the_output_buttons_focus_edge_reads_in_every_theme(self):
+        from ryos.qtui.stylesheet import drawn_colors, stylesheet
+        for name, seed in TestQtStylesheet()._all_seeds().items():
+            pal = build_palette(seed)
+            d = drawn_colors(pal)
+            with self.subTest(theme=name):
+                for wash in ("running_wash", "pipe_wash"):
+                    self.assertGreaterEqual(
+                        contrast_ratio(d["running_name_fg"], d[wash]), 3.0)
+                self.assertIn("QPushButton#runningOutput:focus {\n    border: 1px solid "
+                              f"{d['running_name_fg']};", stylesheet(pal))

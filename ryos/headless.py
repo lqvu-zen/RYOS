@@ -24,11 +24,13 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Callable
 
 from .db import SOURCE_CLI, ScriptDB
 from .jobhost import PUMP_MS, JobHost
 from .jobs import RUNNING, Job, own_runs
+from .liveruns import LiveRecord
 
 SCRIPT = "script"
 PIPELINE = "pipeline"
@@ -151,7 +153,8 @@ class HeadlessRunner:
                  trigger: str = SOURCE_CLI,
                  on_output: Callable[[Run, str, str | None], None] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic,
+                 live_dir: Path | None = None) -> None:
         self.db = db
         self._trigger = trigger
         self._on_output_cb = on_output
@@ -161,8 +164,11 @@ class HeadlessRunner:
         self._seq = itertools.count()
         self.runs: dict[int, Run] = {}
         self._by_tab: dict[str, Run] = {}
+        self._live_dir = live_dir
+        self._records: dict[str, LiveRecord] = {}
         self.host = JobHost(db, settings, call_later=self._call_later,
-                            on_output=self._output, on_finished=self._finished)
+                            on_output=self._output, on_started=self._started,
+                            on_finished=self._finished, on_renamed=self._renamed)
 
     # -- the pump ------------------------------------------------------------
     def _call_later(self, seconds: float, fn: Callable[[], object]) -> None:
@@ -175,8 +181,22 @@ class HeadlessRunner:
         while self._later and self._later[0][0] <= now:
             _due, _seq, fn = heapq.heappop(self._later)
             fn()
+        for record in self._records.values():
+            record.flush(datetime.now())
+
+    def _started(self, job: Job) -> None:
+        if self._live_dir is not None:
+            self._records[job.tab_key] = LiveRecord(self._live_dir, job)
+
+    def _renamed(self, job: Job) -> None:
+        record = self._records.get(job.tab_key)
+        if record is not None:
+            record.update(job)
 
     def _output(self, tab_key: str, text: str, tag=None, _step=None) -> None:
+        record = self._records.get(tab_key)
+        if record is not None:
+            record.heard(datetime.now())
         run = self._by_tab.get(tab_key)
         if run is None:
             return
@@ -185,6 +205,9 @@ class HeadlessRunner:
             self._on_output_cb(run, text, tag)
 
     def _finished(self, job: Job) -> None:
+        record = self._records.pop(job.tab_key, None)
+        if record is not None:
+            record.close()
         run = self.runs.get(job.job_id)
         if run is None:
             return
@@ -253,6 +276,8 @@ class HeadlessRunner:
 
     def stop_all(self) -> None:
         self.host.stop_all()
+        while self._records:
+            self._records.popitem()[1].close()
 
     # -- waiting -------------------------------------------------------------
     def wait(self, run: Run, timeout: float | None = None) -> Run:

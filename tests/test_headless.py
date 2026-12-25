@@ -26,6 +26,7 @@ from ryos.db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,  # noqa:
 from ryos.headless import (MAX_LINES, PIPELINE, SCRIPT, TIMEOUT,  # noqa: E402
                            HeadlessError, HeadlessRunner, Run, Target, resolve)
 from ryos.jobs import STOPPED  # noqa: E402
+from ryos.liveruns import LiveRuns  # noqa: E402
 
 #: How long a leftover process holds the pipe: far longer than _PROMPT, so a
 #: pass cannot be the leftover ending on its own.
@@ -407,6 +408,99 @@ class TestRunningAPipeline(_Base):
         pid = self.db.create_pipeline("empty", "A")
         with self.assertRaisesRegex(HeadlessError, "Empty Pipeline"):
             self.runner.start_pipeline(self.target(PIPELINE, pid))
+
+
+class TestLiveRecord(_Base):
+    """The record a run keeps while it goes, as the window reads it."""
+
+    def setUp(self):
+        super().setUp()
+        self.db.runs_dir = self.tmp / "runs"
+        self.live = LiveRuns(self.tmp / "live")
+
+    def runner_with(self, **settings):
+        runner = HeadlessRunner(self.db, settings, live_dir=self.tmp / "live")
+        self.addCleanup(runner.stop_all)
+        return runner
+
+    def gated(self, name):
+        gate = self.tmp / f"{name}.go"
+        body = ("import pathlib, time\n"
+                f"print({name!r}, flush=True)\n"
+                "end = time.monotonic() + 30\n"
+                f"while not pathlib.Path({str(gate)!r}).exists() and time.monotonic() < end:\n"
+                "    time.sleep(0.02)\n")
+        return gate, self.script(name, body)
+
+    def step_until(self, runner, predicate, timeout=20):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            runner.step()
+            self.live.poll()
+            if predicate():
+                return True
+            time.sleep(0.02)
+        return False
+
+    def names(self):
+        return [r.name for r in self.live.all()]
+
+    def left(self):
+        return list((self.tmp / "live").iterdir())
+
+    def test_a_pipeline_moves_through_its_steps_and_goes(self):
+        first, a = self.gated("build")
+        second, b = self.gated("test")
+        pid = self.db.create_pipeline("ship", "A")
+        for sid in (a, b):
+            self.db.add_pipeline_step(pid, sid)
+        runner = self.runner_with()
+        run = runner.start_pipeline(self.target(PIPELINE, pid))
+        self.live.poll()
+        self.assertEqual(self.names(), ["ship  \u2014  Step 1/2: build"])
+        (seen,) = self.live.all()
+        self.assertEqual((seen.kind, seen.pipeline_id, seen.trigger, seen.step_rows),
+                         ("pipeline", pid, SOURCE_CLI, {1: (None, a)}))
+        self.assertTrue(self.step_until(
+            runner, lambda: seen.last_output_at > seen.start_time))
+        first.write_text("", encoding="utf-8")
+        self.assertTrue(self.step_until(
+            runner, lambda: self.names() == ["ship  \u2014  Step 2/2: test"]), self.names())
+        saved = self.tmp / "runs" / f"{seen.output_key}.txt"
+        self.assertIn("build", saved.read_text(encoding="utf-8"))
+        second.write_text("", encoding="utf-8")
+        self.assertEqual(runner.wait(run, 30).status, "ok")
+        self.assertEqual(self.left(), [])
+
+    def test_a_stopped_run_goes(self):
+        _gate, sid = self.gated("build")
+        runner = self.runner_with()
+        run = runner.start_script(self.target(SCRIPT, sid))
+        self.live.poll()
+        self.assertEqual(self.names(), ["build"])
+        runner.stop(run)
+        self.assertEqual(runner.wait(run, 30).status, STOPPED)
+        self.assertEqual(self.left(), [])
+
+    def test_leaving_without_waiting_takes_the_record_away(self):
+        _gate, sid = self.gated("build")
+        runner = self.runner_with()
+        runner.start_script(self.target(SCRIPT, sid))
+        self.assertEqual(len(self.left()), 1)
+        runner.stop_all()
+        self.assertEqual(self.left(), [])
+
+    def test_with_saving_off_there_is_no_output_to_open(self):
+        _gate, sid = self.gated("build")
+        runner = self.runner_with(keep_run_output=False)
+        runner.start_script(self.target(SCRIPT, sid))
+        self.live.poll()
+        self.assertEqual([r.output_key for r in self.live.all()], [None])
+
+    def test_without_a_folder_nothing_is_recorded(self):
+        sid = self.script("quick", "print('x')\n")
+        self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertFalse((self.tmp / "live").exists())
 
 
 class TestKeptOutput(_Base):

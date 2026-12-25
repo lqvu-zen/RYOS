@@ -7555,6 +7555,571 @@ def check_cli_run_reaches_the_window(app):
           "a script added from the CLI appears")
 
 
+def check_cli_runs_show_in_the_window(app):
+    """A real `ryos pipeline` process shows in the Running list while it runs
+    (normal, compact, maximised): read-only, with its step and its output, on
+    the cards and the tray; it leaves when it ends or its process is killed."""
+    import os
+    import subprocess
+    import sys as _sys
+    import tempfile
+    from datetime import datetime, timedelta
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+
+    from ryos import activity
+    from ryos.db import ScriptDB
+    from ryos.qtui.jobs import JobBridge
+    from ryos.qtui.tray import Tray
+    from ryos.runner import terminate_tree
+
+    data = Path(tempfile.mkdtemp())
+    folder = data / "RYOS"
+    folder.mkdir()
+    db = ScriptDB(folder / "scripts.db")
+    db.runs_dir = folder / "runs"
+    db.create_group("G")
+    gates = [data / "one.go", data / "two.go"]
+    steps = []
+    for name, gate in zip(("one", "two"), gates):
+        path = data / f"{name}.py"
+        path.write_text(
+            "import pathlib, time\n"
+            f"print('from {name}', flush=True)\n"
+            "end = time.monotonic() + 60\n"
+            f"while not pathlib.Path({str(gate)!r}).exists() and time.monotonic() < end:\n"
+            "    time.sleep(0.02)\n", encoding="utf-8")
+        steps.append(db.add(name, str(path), "", _sys.executable, "G"))
+    long_name = ("a long pipeline name " * 10)[:200].strip()
+    ship, long_id = (db.create_pipeline(n, "G") for n in ("ship", long_name))
+    for pid in (ship, long_id):
+        for sid in steps:
+            db.add_pipeline_step(pid, sid)
+    db.set_favorite_pipeline(ship, True)
+    env = {**os.environ, "APPDATA": str(data), "LOCALAPPDATA": str(data / "local"),
+           "RYOS_NO_REGISTRY": "1", "RYOS_NO_TOASTS": "1", "PYTHONIOENCODING": "utf-8"}
+    root = Path(__file__).resolve().parents[1]
+    pix = QPixmap(16, 16)
+    pix.fill()
+    started: list = []
+
+    def start(name):
+        started.append(subprocess.Popen(
+            [_sys.executable, "-m", "ryos", "pipeline", name], cwd=root, env=env,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        return started[-1]
+
+    def run_in(mode, **window):
+        def problem(text):
+            PROBLEMS.append(f"CLI runs ({mode}): {text}")
+
+        for gate in gates:
+            gate.unlink(missing_ok=True)
+        bridge = JobBridge(db, {"max_parallel_jobs": 4})
+        win = _open_window(app, db, bridge=bridge, **window)
+        restored: list = []
+        win.restore_from_tray = lambda **kw: restored.append(kw)
+        tray = Tray(QIcon(pix), title="RYOS test")
+        win.attach_tray(tray)
+        win.attach_live_runs(folder / "live", interval_ms=50)
+
+        def row():
+            return next((r for r in win.running._rows.values() if r.elsewhere), None)
+
+        def output():
+            pane = win.active_output_pane()
+            return pane.plain_text() if pane is not None else ""
+
+        def cards():
+            pages = [*win.card_lists.values(), *win.all_pages.values()]
+            return [c for page in pages for c in [*page.cards, *page.favorite_cards]
+                    if getattr(c, "pipeline_id", None) == ship]
+
+        proc = start("ship")
+        try:
+            if not _pump_until(app, lambda: row() is not None
+                               and "Step 1/2: one" in row().job.name, 30):
+                problem("the run never appeared at step 1/2")
+                return
+            r = row()
+            r.tick()
+            if r.stop_button is not None or not r.output_button.isVisibleTo(win):
+                problem("the row has a Stop, or no Output button")
+            if "Step 1/2: one" not in r.name_label.full_text():
+                problem(f"the row reads {r.name_label.full_text()!r}")
+            if not r.estimate_label.isVisibleTo(win) or r.estimate_label.full_text() != "CLI":
+                problem(f"the note reads {r.estimate_label.full_text()!r}")
+            r.job.last_output_at = datetime.now() - timedelta(minutes=3, seconds=5)
+            r.tick()
+            if r.estimate_label.full_text() != "CLI  \u00b7  quiet for 3 min":
+                problem(f"three quiet minutes read {r.estimate_label.full_text()!r}")
+            if r.output_button.height() < 24 or r.output_button.width() < 24:
+                problem(f"the Output button is {r.output_button.size()}")
+            if not r.output_button.accessibleName().startswith("Show output of ship"):
+                problem(f"the button is named {r.output_button.accessibleName()!r}")
+            shown = cards()
+            if len(shown) < 4 or {c._last_status for c in shown} != {"running"}:
+                problem(f"the cards say {[c._last_status for c in shown]}")
+            if any(c.run_button.property("runState") == "stop" for c in shown):
+                problem("a card offers Stop for a run of the command line")
+            labels = [a.text() for a in tray.menu.actions()]
+            if not labels[0].startswith("CLI: ship"):
+                problem(f"the tray lists {labels}")
+            if window.get("workspace"):
+                win.select_item("pipeline", ship)
+                if "CLI" not in win.detail.live.full_text():
+                    problem(f"the pane reads {win.detail.live.full_text()!r}")
+                if not win.activity_status.text().startswith("1 running"):
+                    problem(f"the status bar reads {win.activity_status.text()!r}")
+
+            if not _pump_until(app, lambda: any(
+                    "from one" in p.read_text(encoding="utf-8")
+                    for p in (folder / "runs").glob(f"{r.job.output_key}.txt")), 20):
+                problem("the run's output never reached its file")
+            QApplication.setActiveWindow(win)
+            (win.detail.run if window.get("workspace") else win.search_box).setFocus()
+            app.processEvents()
+            for _ in range(120):
+                if app.focusWidget() is r.output_button:
+                    break
+                QTest.keyClick(app.focusWidget() or win, Qt.Key.Key_Tab)
+            else:
+                problem("Tab never reaches the Output button")
+                r.output_button.setFocus()
+            QTest.keyClick(r.output_button, Qt.Key.Key_Space)
+            if "from one" not in output():
+                problem(f"right after the press the output reads {output()!r}")
+            if app.focusWidget() is not r.output_button:
+                problem("opening the output moved the focus")
+            if not win.active_output_pane().isVisibleTo(win):
+                problem("the output did not come into view")
+            if "from one" in win._output_tabs["all"].plain_text():
+                problem("a CLI run's output reached the All tab")
+            tab = win._output_tabs[r.job.tab_key]
+
+            gates[0].write_text("", encoding="utf-8")
+            if not _pump_until(app, lambda: "Step 2/2: two" in r.job.name, 20):
+                problem(f"the row never reached step 2/2: {r.job.name!r}")
+            if not _pump_until(app, lambda: "from two" in tab.plain_text(), 20):
+                problem("the open output did not grow")
+            gates[1].write_text("", encoding="utf-8")
+            if not _pump_until(app, lambda: win.running.count == 0, 20):
+                problem("the ended run kept its row")
+            if not _pump_until(app, lambda: "Pipeline complete" in tab.plain_text(), 5):
+                problem("the end of the output is missing from its tab")
+            if {c._last_status for c in cards()} != {"ok"}:
+                problem(f"after the end the cards say {[c._last_status for c in cards()]}")
+            if any(a.text().startswith("CLI") for a in tray.menu.actions()):
+                problem("the tray kept the ended run")
+            if restored:
+                problem("the run brought the window forward")
+            proc.wait(20)
+
+            gates[0].unlink()
+            gates[1].unlink()
+            proc = start(long_name)
+            if not _pump_until(app, lambda: row() is not None
+                               and "Step 1/2" in row().job.name, 30):
+                problem("the second run never appeared")
+                return
+            if window.get("workspace"):
+                r = row()
+                segoe_width = 81
+                wider = max(1.0, r.name_label.fontMetrics().horizontalAdvance(
+                    "Step 1/2: one") / segoe_width)
+                for width, step in ((activity.WIDTH, "Step 1/2: one"), (220, "1/2: one")):
+                    win.outer.setSizes([380, 1160 - width, width])
+                    _pump_until(app, lambda: win.activity.width() == width, 2)
+                    for _ in range(3):
+                        app.processEvents()
+                    box = r.output_button.geometry()
+                    if win.activity.width() != width or not r.rect().contains(box):
+                        problem(f"at {win.activity.width()} px the button is at {box}")
+                    if (r.time_label.isVisibleTo(win) or not r.time_line.isVisibleTo(win)
+                            or r.time_line.y() < r.name_label.geometry().bottom()
+                            or r.name_label.width() < r.time_line.width() + box.width()):
+                        problem(f"at {width} px the name does not have a line to itself")
+                    beside = width - r.name_label.width()
+                    scaled = beside + round(wider * r.name_label.width())
+                    win.outer.setSizes([380, 1160 - scaled, scaled])
+                    _pump_until(app, lambda: win.activity.width() == scaled, 2)
+                    for _ in range(3):
+                        app.processEvents()
+                    if step not in r.name_label.text():
+                        problem(f"at {width} px (drawn at {scaled}) a long name reads "
+                                f"{r.name_label.text()!r}, without {step!r}")
+                    if r.time_line.text() != r.time_line.full_text():
+                        problem(f"at {width} px (drawn at {scaled}) the time is cut: "
+                                f"{r.time_line.text()!r}")
+                if "Step 1/2" not in r.name_label.toolTip():
+                    problem("a cut name does not give its step in the tooltip")
+            if window.get("compact"):
+                asked: list = []
+                win.ask_yes_no = lambda *a: bool(asked.append(a))
+                if not win.quit_app() or asked:
+                    problem(f"quitting asked about a run of the command line: {asked}")
+                if proc.poll() is not None or win._live_timer.isActive():
+                    problem("quitting stopped the run, or left the window looking")
+                return
+            terminate_tree(proc)
+            if not _pump_until(app, lambda: win.running.count == 0, 20):
+                problem("a killed run kept its row")
+            if any((folder / "live").iterdir()):
+                problem("a killed run left its record behind")
+        finally:
+            terminate_tree(proc)
+            proc.wait(20)
+            win._live_timer.stop()
+            tray.stop()
+            bridge.stop()
+            _close_window(app, win)
+
+    try:
+        run_in("normal")
+        run_in("compact", compact=True)
+        run_in("maximised", workspace=True)
+        _many_cli_runs(app)
+        _rows_never_flash_a_window(app)
+        _open_cli_output(app)
+        for workspace in (False, True):
+            _cli_run_ends_while_the_database_is_locked(app, workspace)
+    finally:
+        for proc in started:
+            terminate_tree(proc)
+    print("  [ok] CLI runs: a real one shows with its step, note and output (normal, "
+          "compact, Activity bar), on its cards and in the tray; it leaves when it "
+          "ends or is killed")
+
+
+def _rows_never_flash_a_window(app) -> None:
+    from PySide6.QtCore import QEvent, QObject
+
+    from ryos.jobs import Job
+    from ryos.qtui.running import RunningRow
+    from ryos.themes import REFERENCE
+
+    shown: list = []
+
+    class Watch(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Show and obj.isWidgetType() and obj.isWindow():
+                shown.append(f"{type(obj).__name__} {obj.objectName()}")
+            return False
+
+    watch = Watch()
+    app.installEventFilter(watch)
+    try:
+        for elsewhere in (False, True):
+            job = Job(1, "script", 1, None, "a", "t", "G", trigger="cli", usual_seconds=5)
+            job.elsewhere, job.last_output_at = elsewhere, job.start_time
+            row = RunningRow(job, REFERENCE["light"])
+            for narrow in (True, False):
+                row.set_narrow(narrow)
+            row.deleteLater()
+    finally:
+        app.removeEventFilter(watch)
+    if shown:
+        PROBLEMS.append(f"building a running row showed windows of its own: {shown}")
+
+
+def _open_cli_output(app) -> None:
+    """An open tab of a command-line run: Find is left alone while nothing
+    comes, a file that stops being readable is said once, and the folded bar
+    counts a run that failed, not one that was stopped. A history that cannot
+    be read keeps no ended run in the list."""
+    import sqlite3
+    import sys as _sys
+    import tempfile
+
+    from ryos import outputpanel, runoutput
+    from ryos.db import ScriptDB
+    from ryos.headless import SCRIPT, HeadlessRunner, resolve
+    from ryos.qtui.jobs import JobBridge
+
+    tmp = Path(tempfile.mkdtemp())
+    db = ScriptDB(tmp / "open.db")
+    db.runs_dir = tmp / "runs"
+    db.create_group("G")
+    gate = tmp / "go"
+    path = tmp / "bad.py"
+    path.write_text(
+        "import pathlib, sys, time\nprint('needle', flush=True)\n"
+        "end = time.monotonic() + 60\n"
+        f"while not pathlib.Path({str(gate)!r}).exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.02)\nsys.exit(3)\n", encoding="utf-8")
+    db.add("bad", str(path), "", _sys.executable, "G")
+    runner = HeadlessRunner(db, {}, live_dir=tmp / "live")
+    bridge = JobBridge(db, {"max_parallel_jobs": 4})
+    win = _open_window(app, db, bridge=bridge)
+    win.attach_live_runs(tmp / "live", interval_ms=60_000)
+    said: list = []
+    win.statusBar().messageChanged.connect(said.append)
+
+    def step_until(predicate):
+        def stepped():
+            runner.step()
+            return predicate()
+        return _pump_until(app, stepped, 20)
+
+    def open_one():
+        run = runner.start_script(resolve(db, SCRIPT, "bad"))
+        step_until(lambda: "needle" in run.lines)
+        win._poll_live_runs()
+        live = win._live.all()[0]
+        win._show_live_output(live)
+        return run, live.tab_key
+
+    try:
+        run, key = open_one()
+        out = win._live_outputs[key]
+        if "needle" not in win._output_tabs[key].plain_text():
+            PROBLEMS.append("open CLI output: the tab is empty")
+        timer = win._output_search_timer
+        win.output_find.setText("needle")
+        timer.stop()
+        win._poll_live_runs()
+        if timer.isActive():
+            PROBLEMS.append("open CLI output: a poll with nothing new searched again")
+        with open(out.tail.path, "ab") as file:
+            file.write(b"needle again\n")
+        win.output_tabs.setCurrentWidget(win._output_tabs["all"])
+        win.output_find.setText("other")
+        timer.stop()
+        win._poll_live_runs()
+        if timer.isActive():
+            PROBLEMS.append("open CLI output: new text searched the tab in front")
+        win.output_tabs.setCurrentWidget(win._output_tabs[key])
+        with open(out.tail.path, "ab") as file:
+            file.write(b"needle more\n")
+        timer.stop()
+        win._poll_live_runs()
+        if not timer.isActive():
+            PROBLEMS.append("open CLI output: new text did not search its own tab again")
+
+        real = out.tail
+        out.tail = runoutput.Tail(tmp)
+        for _ in range(3):
+            win._poll_live_runs()
+            win.statusBar().clearMessage()
+        told = [m for m in said if m.startswith(outputpanel.OUTPUT_UNREADABLE)]
+        if told != [f"{outputpanel.OUTPUT_UNREADABLE} {tmp}"]:
+            PROBLEMS.append(f"open CLI output: an unreadable file said {told}")
+        if "needle" not in win._output_tabs[key].plain_text():
+            PROBLEMS.append("open CLI output: an unreadable file emptied the tab")
+        out.tail = real
+        win._poll_live_runs()
+
+        win.set_output_expanded(False)
+        gate.write_text("", encoding="utf-8")
+        step_until(lambda: run.done)
+        win._poll_live_runs()
+        want = outputpanel.folded_summary(1, 1)
+        if win.output_title.text() != want:
+            PROBLEMS.append(f"open CLI output: after a failed run the folded bar reads "
+                            f"{win.output_title.text()!r}, not {want!r}")
+        gate.unlink()
+        run, _key = open_one()
+        win.set_output_expanded(False)
+        runner.stop(run)
+        step_until(lambda: run.done)
+        win._poll_live_runs()
+        want = outputpanel.folded_summary(2, 1)
+        if win.output_title.text() != want:
+            PROBLEMS.append(f"open CLI output: after a stopped run the folded bar reads "
+                            f"{win.output_title.text()!r}, not {want!r}")
+
+        run, _key = open_one()
+        runner.stop(run)
+        step_until(lambda: run.done)
+        refreshed: list = []
+
+        def locked(*_args, **_kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+        db.list_runs = locked
+        win._refresh_card_statuses = lambda: refreshed.append("cards")
+        win._sync_tray = lambda: refreshed.append("tray")
+        try:
+            win._poll_live_runs()
+        except sqlite3.OperationalError as e:
+            PROBLEMS.append(f"open CLI output: a failed history read raised: {e}")
+        finally:
+            del db.list_runs, win._refresh_card_statuses, win._sync_tray
+        if win.running.count:
+            PROBLEMS.append("open CLI output: after a failed history read the ended "
+                            "run is still listed")
+        if refreshed != ["cards", "tray"]:
+            PROBLEMS.append(f"open CLI output: after a failed history read only "
+                            f"{refreshed} were refreshed")
+    finally:
+        runner.stop_all()
+        win._live_timer.stop()
+        bridge.stop()
+        _close_window(app, win)
+
+
+def _cli_run_ends_while_the_database_is_locked(app, workspace: bool) -> None:
+    """The row goes at once; the tray, the card and the folded bar follow at
+    the first poll that can read the database again."""
+    import sqlite3
+    import sys as _sys
+    import tempfile
+    from types import SimpleNamespace
+
+    from ryos import outputpanel
+    from ryos.db import ScriptDB
+    from ryos.headless import SCRIPT, HeadlessRunner, resolve
+    from ryos.qtui.jobs import JobBridge
+
+    where = "maximised" if workspace else "normal"
+
+    def problem(text):
+        PROBLEMS.append(f"CLI run ends, database locked ({where}): {text}")
+
+    tmp = Path(tempfile.mkdtemp())
+    db = ScriptDB(tmp / "locked.db")
+    db.runs_dir = tmp / "runs"
+    db.create_group("G")
+    gate = tmp / "go"
+    path = tmp / "bad.py"
+    path.write_text(
+        "import pathlib, sys, time\nprint('up', flush=True)\n"
+        "end = time.monotonic() + 60\n"
+        f"while not pathlib.Path({str(gate)!r}).exists() and time.monotonic() < end:\n"
+        "    time.sleep(0.02)\nsys.exit(3)\n", encoding="utf-8")
+    sid = db.add("bad", str(path), "", _sys.executable, "G")
+    runner = HeadlessRunner(db, {}, live_dir=tmp / "live")
+    bridge = JobBridge(db, {"max_parallel_jobs": 4})
+    win = _open_window(app, db, bridge=bridge, workspace=workspace)
+    listed: list = []
+    win._tray = SimpleNamespace(
+        available=True, set_jobs=lambda jobs, notes: listed.__setitem__(slice(None), jobs))
+    win.attach_live_runs(tmp / "live", interval_ms=60_000)
+
+    def step_until(predicate):
+        def stepped():
+            runner.step()
+            return predicate()
+        return _pump_until(app, stepped, 20)
+
+    def said_by_cards():
+        pages = [*win.card_lists.values(), *win.all_pages.values()]
+        return {c._last_status for page in pages for c in [*page.cards, *page.favorite_cards]
+                if getattr(c, "script_id", None) == sid}
+
+    refused: list = []
+
+    def locked():
+        refused.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    def poll():
+        try:
+            win._poll_live_runs()
+        except sqlite3.Error as e:
+            problem(f"the poll raised: {e}")
+
+    hook = _sys.excepthook
+    _sys.excepthook = lambda _kind, error, _trace: problem(f"a slot raised: {error}")
+    try:
+        run = runner.start_script(resolve(db, SCRIPT, "bad"))
+        step_until(lambda: "up" in run.lines)
+        poll()
+        win._show_live_output(win._live.all()[0])
+        win.set_output_expanded(False)
+        if [name for _id, name in listed] != ["CLI: bad"] or said_by_cards() != {"running"}:
+            problem(f"before it ends the tray lists {listed}, the cards say "
+                    f"{said_by_cards()}")
+        gate.write_text("", encoding="utf-8")
+        step_until(lambda: run.done)
+        db._connect = locked
+        try:
+            for _ in range(2):
+                before = len(refused)
+                poll()
+                if win.running.count:
+                    problem("the ended run kept its row")
+                if len(refused) == before:
+                    problem("a poll did not try the owed refresh")
+        finally:
+            del db._connect
+        poll()
+        if listed:
+            problem(f"the tray still lists {listed}")
+        if said_by_cards() != {"error"}:
+            problem(f"the cards say {said_by_cards()}")
+        want = outputpanel.folded_summary(1, 1)
+        if win.output_title.text() != want:
+            problem(f"the folded bar reads {win.output_title.text()!r}, not {want!r}")
+        db._connect = locked
+        try:
+            before = len(refused)
+            poll()
+            if len(refused) != before:
+                problem("a refresh that was done is done again")
+        finally:
+            del db._connect
+    finally:
+        runner.stop_all()
+        win._live_timer.stop()
+        _sys.excepthook = hook
+        win._tray = None
+        bridge.stop()
+        _close_window(app, win)
+
+
+def _many_cli_runs(app) -> None:
+    import tempfile
+    from datetime import datetime
+
+    from ryos.jobs import Job
+    from ryos.liveruns import SHOWN, LiveRecord, LiveRuns
+    from ryos.qtui.running import RunningSection
+    from ryos.themes import REFERENCE
+
+    folder = Path(tempfile.mkdtemp()) / "live"
+    records = []
+    for i in range(SHOWN + 2):
+        job = Job(1, "script", i, None, f"run {i}", "t", "G", trigger="cli")
+        job.start_time = datetime(2026, 1, 1, 10, 0, i)
+        records.append(LiveRecord(folder, job))
+    runs = LiveRuns(folder)
+    section = RunningSection(REFERENCE["light"])
+    section.add(Job(1, "script", 99, None, "own", "own", "G"))
+
+    def drawn():
+        rows = [section._col.itemAt(i).widget() for i in range(section._col.count())]
+        return [w.job.name for w in rows if hasattr(w, "job")]
+
+    def look():
+        runs.poll()
+        section.show_elsewhere(runs.all())
+
+    look()
+    if (drawn(), section.count) != (["own"] + [f"run {i}" for i in range(2, 7)], 8):
+        PROBLEMS.append(f"many CLI runs: {section.count} counted, drawn {drawn()}")
+    if section.more_label.full_text() != "and 2 more from the command line" \
+            or not section.more_label.isVisibleTo(section):
+        PROBLEMS.append(f"many CLI runs: the last line reads "
+                        f"{section.more_label.full_text()!r}")
+    records.pop().close()
+    look()
+    if (drawn(), section.count) != (["own"] + [f"run {i}" for i in range(1, 6)], 7):
+        PROBLEMS.append(f"many CLI runs, one ended: {section.count} counted, "
+                        f"drawn {drawn()}")
+    for record in records:
+        record.close()
+    look()
+    if (drawn(), section.count) != (["own"], 1) or section.more_label.isVisibleTo(section):
+        PROBLEMS.append(f"many CLI runs, all ended: {section.count} counted, "
+                        f"drawn {drawn()}")
+    section.clear()
+    section.deleteLater()
+
+
 def check_run_becomes_stop(app):
     """While a row's own run is going, its Run is Stop -- pressed again it
     only started a second copy. A script running only as a pipeline's step
@@ -9457,6 +10022,7 @@ def main() -> int:
     check_run_becomes_stop(app)
     check_row_clicks_on_chip_and_pane(app)
     check_cli_run_reaches_the_window(app)
+    check_cli_runs_show_in_the_window(app)
     check_newer_database_is_refused(app)
     check_bug_report(app)
     check_suggestion(app)

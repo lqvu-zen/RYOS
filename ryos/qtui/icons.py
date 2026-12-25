@@ -73,6 +73,8 @@ SHAPES: dict[str, str] = {
     "list": ('<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.2" fill="{c}"/>'
              '<circle cx="4.5" cy="12" r="1.2" fill="{c}"/>'
              '<circle cx="4.5" cy="18" r="1.2" fill="{c}"/>'),
+    "terminal": ('<rect x="3" y="4.5" width="18" height="15" rx="2"/>'
+                 '<path d="m7.5 9.5 3 2.5-3 2.5"/><path d="M13 14.5h3.5"/>'),
     "search": '<circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/>',
     "activity": '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
     # Suggest a feature (the status bar, Help).

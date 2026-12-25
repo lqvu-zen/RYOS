@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QPushButton, QStackedWidget, QTabBar, QVBoxLayout,
                                QWidget)
 
-from .. import cardmenu, cardstyle, detail
+from .. import cardmenu, cardstyle, detail, liveruns
 from ..interpreter import _script_tag
 from ..themes import _readable_on, ink_on
 from .icons import IconButton, IconLabel
@@ -384,8 +384,10 @@ class DetailPane(QWidget):
             self.live.setText(self._live_text(job))
 
     def _live_text(self, job) -> str:
-        return detail.running_line(job.start_time, datetime.now(),
-                                   getattr(job, "usual_seconds", None))
+        now = datetime.now()
+        note = liveruns.note(job, now) if getattr(job, "elsewhere", False) else ""
+        return detail.running_line(job.start_time, now,
+                                   getattr(job, "usual_seconds", None), note)
 
     def tick_running(self) -> None:
         job = self._own_job()

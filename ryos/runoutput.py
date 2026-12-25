@@ -17,7 +17,12 @@ ORPHAN_DAYS = 7
 
 MARKER = "[Earlier output was dropped: RYOS keeps the newest 1 MB of a run.]\n"
 
+READ = "read"
+MISSING = "missing"
+UNREADABLE = "unreadable"
+
 _SUFFIX = ".txt"
+_HEAD_BYTES = 256
 _KEY = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{8}")
 
 _log = get_logger("runoutput")
@@ -25,6 +30,10 @@ _log = get_logger("runoutput")
 
 def new_key(now: datetime) -> str:
     return f"{now:%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}"
+
+
+def is_key(text: object) -> bool:
+    return isinstance(text, str) and _KEY.fullmatch(text) is not None
 
 
 def path_for(folder: Path, key: str) -> Path:
@@ -95,6 +104,37 @@ class RunOutput:
                     file.close()
                 except Exception:
                     _log.debug("Could not close %s", self.path, exc_info=True)
+
+
+class Tail:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.state = MISSING
+        self._at = 0
+        self._end = 0
+        self._head = b""
+
+    def read(self, final: bool = False) -> tuple[bool, str]:
+        try:
+            with open(self.path, "rb") as file:
+                head = file.read(_HEAD_BYTES)
+                size = os.fstat(file.fileno()).st_size
+                restarted = size < self._end or not head.startswith(self._head)
+                start = 0 if restarted else self._at
+                file.seek(start)
+                data = file.read()
+        except FileNotFoundError:
+            self.state = MISSING
+            return False, ""
+        except OSError:
+            self.state = UNREADABLE
+            return False, ""
+        used = len(data) if final else data.rfind(b"\n") + 1
+        self.state = READ
+        self._head = head
+        self._at = start + used
+        self._end = start + len(data)
+        return restarted, data[:used].decode("utf-8", "replace")
 
 
 def _from_a_clean_start(tail: bytes) -> bytes:

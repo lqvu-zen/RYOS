@@ -10,6 +10,7 @@ Pure: takes keys and counts, returns keys and counts.
 from __future__ import annotations
 
 from .failurepatterns import ERROR_LINE
+from .runoutput import UNREADABLE
 
 #: The tab that mirrors every job's output.
 ALL = "all"
@@ -100,6 +101,25 @@ COPIED = "Log copied to clipboard."
 #: Line tags that stay visible under "Errors only". Everything else -- plain
 #: output, status lines, the green success line -- is hidden, not removed.
 ERROR_TAGS = frozenset({"stderr", ERROR_LINE})
+
+
+NO_OUTPUT_YET = "No output yet."
+NO_OUTPUT_SAVED = "This run saved no output."
+OUTPUT_UNREADABLE = "RYOS could not read this run's output."
+OUTPUT_NOT_SAVED = ("This run's output is not saved. Turn on Keep each run's output "
+                    "in Options.")
+
+
+def live_output_message(state: str, *, ended: bool, path) -> str:
+    if state == UNREADABLE:
+        return f"{OUTPUT_UNREADABLE}\n{path}"
+    return NO_OUTPUT_SAVED if ended else NO_OUTPUT_YET
+
+
+def newest_lines(text: str, max_lines: int) -> str:
+    lines = split_lines(text)
+    drop = overflow_lines(len(lines), max_lines)
+    return "\n".join(lines[drop:]) + "\n" if drop else text
 
 
 def saved_status(path: str) -> str:

@@ -90,6 +90,7 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | Pipeline sequencing, step policies             | `ryos/job_controller.py`|
 | Launching runs, shared by window and headless  | `ryos/jobhost.py`       |
 | Runs with no window (CLI engine)               | `ryos/headless.py`      |
+| Live records of command-line runs, for the window | `ryos/liveruns.py`   |
 | Command line: `ryos list / run / pipeline`     | `ryos/cli.py`           |
 | `ryos-cli add/edit/remove/preset` rules        | `ryos/manage.py`        |
 | Recurring schedules (pure, naive local time)   | `ryos/scheduling.py`    |

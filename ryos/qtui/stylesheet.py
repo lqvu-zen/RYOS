@@ -877,6 +877,12 @@ QFrame#runningRow QLabel#runningName {{
 }}
 QFrame#runningRow QLabel#runningTime {{ color: {d['running_time_fg']}; }}
 QFrame#runningRow QLabel#runningEstimate {{ color: {d['running_time_fg']}; font-size: 9pt; }}
+QFrame#runningRow QPushButton#runningOutput {{
+    min-height: 24px; padding-top: 0; padding-bottom: 0;
+}}
+QFrame#runningRow QPushButton#runningOutput:focus {{
+    border: 1px solid {d['running_name_fg']};
+}}
 """.strip() + "\n"
 
 

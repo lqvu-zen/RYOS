@@ -193,10 +193,12 @@ def step_cards(steps, statuses: dict) -> list[StepCard]:
     return cards
 
 
-def running_line(start, now, usual) -> str:
+def running_line(start, now, usual, note="") -> str:
     """The pane's live line: "Running since 14:03:09  ·  1m 05s  ·  usually
     12 min  ·  about 4 min left"."""
     line = f"Running since {jobs.format_elapsed(start, now)}"
+    if note:
+        line = f"{line}  ·  {note}"
     extra = estimate.describe(usual, (now - start).total_seconds())
     return f"{line}  ·  {extra}" if extra else line
 
