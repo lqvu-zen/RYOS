@@ -902,7 +902,7 @@ Step 50 (remove MCP) touches files across both lanes, so it runs alone, after 44
 | 19 B3 Stats | done (c0fd259, CI green): success rate, usual time with trend and the step that fails most, in the History dialog and tab, the maximised pane and `history --stats`; HI-10 added; `pyproject.toml` mypy line allowed by Vũ; not seen on a real screen; `CLAUDE.md`, API reference and tutorial not updated; models as the board says |
 | 20 C1 Keep each run's output | done (2d2fd3a, CI green): `runs\<key>.txt` per run (newest 1 MB, 1 GB in all), schema v12, "Keep each run's output" option, `history --json` `output_file`; HI-11, HI-12 added; `pyproject.toml` and API reference lines allowed by Vũ; no viewer in the window (needs its own step); tutorial and `CLAUDE.md` not updated; secrets unmasked until step 25; schema fixture due at release; models as the board says |
 | 21 C1 + #32 Agents read history, progress | not needed: MCP is removed (step 50), maintainer's decision 2026-12-24 |
-| 22 #32 CLI and agent runs in the window | — |
+| 22 #32 CLI and agent runs in the window | in progress (2026-12-25 09:40) |
 | 23 C2 Pipeline parameters | — |
 | 24 C2 Passing a value between steps | — |
 | 25 D1 Secrets: store, inject, mask | — |
