@@ -15,9 +15,11 @@ class Job:
                  tab_key: str, group: str, pipeline_name: str = "",
                  pipeline_queue=None, pipeline_total: int = 0,
                  trigger: str = "manual",
-                 usual_seconds: float | None = None):
+                 usual_seconds: float | None = None,
+                 output_key: str | None = None):
         self.job_id = job_id
         self.usual_seconds = usual_seconds
+        self.output_key = output_key
         self.kind = kind
         # What started this run, recorded in the history row. "manual" until
         # something other than a click can start a job.

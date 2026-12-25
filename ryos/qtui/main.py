@@ -89,7 +89,7 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
     from ..logger import setup_logging
     from .. import selfupdate, updates
     from ..notifications import _show_notification
-    from ..settings import _BASE, _save_settings
+    from ..settings import _BASE, RUNS_DIR, _save_settings
     from ..themes import (load_user_themes, migrate_legacy_custom_themes,
                           palette_for, resolve_user_themes_dir)
     from .jobs import JobBridge
@@ -125,6 +125,7 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
                           settings.get("accent_color"), customs)
 
     db = ScriptDB()             # NewerDatabaseError goes up to run()
+    db.runs_dir = RUNS_DIR
     prune_run_history(db, settings)
 
     win = MainWindow(palette, settings=settings, save_settings=_save_settings,

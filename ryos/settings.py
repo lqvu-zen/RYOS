@@ -19,6 +19,7 @@ LOG_DIR = _APPDATA / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 LOG_PATH = LOG_DIR / "ryos.log"
 CLI_LOG_PATH = LOG_DIR / "ryos-cli.log"
+RUNS_DIR = _APPDATA / "runs"
 
 DATA_DIR = _APPDATA  # public alias for ui/* to import without touching private name
 QR_INDEX_DIR = _APPDATA / "qr_index"
@@ -95,6 +96,7 @@ _SETTINGS_DEFAULTS: dict = {
     # Run history older than this is pruned once at startup. 0 disables
     # pruning entirely (history then grows without bound).
     "history_retention_days": 90,
+    "keep_run_output":        True,
     "logging_enabled":        True,
     "log_level":              "INFO",
     "log_runs_output":        False,

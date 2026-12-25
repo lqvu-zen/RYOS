@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import failurepatterns
+from . import failurepatterns, runoutput
 from .logger import get_logger
 from .settings import DB_PATH
 
@@ -274,11 +274,18 @@ def _migrate_failure_patterns(conn):
         conn.execute("ALTER TABLE runs ADD COLUMN failed_by TEXT DEFAULT NULL")
 
 
+def _migrate_run_output(conn):
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(runs)")]
+    if "output_key" not in cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN output_key TEXT DEFAULT NULL")
+
+
 _MIGRATIONS: dict = {2: _migrate_step_trigger_mode, 3: _migrate_label_color,
                      4: _migrate_script_env, 5: _migrate_run_history,
                      6: _migrate_schedules, 7: _migrate_step_failure_policy,
                      8: _migrate_drop_orphans, 9: _migrate_agent_exposed,
-                     10: _migrate_meta, 11: _migrate_failure_patterns}
+                     10: _migrate_meta, 11: _migrate_failure_patterns,
+                     12: _migrate_run_output}
 
 SCHEMA_VERSION = max((_BASELINE_VERSION, *_MIGRATIONS))
 
@@ -358,8 +365,9 @@ def _run_migrations(conn, migrations: dict, target_version: int) -> int:
 class ScriptDB:
     """SQLite wrapper - manages saved scripts."""
 
-    def __init__(self, db_path: Path = DB_PATH):
+    def __init__(self, db_path: Path = DB_PATH, runs_dir: Path | None = None):
         self.db_path = db_path
+        self.runs_dir = runs_dir
         self._init_db()
 
     @contextmanager
@@ -964,7 +972,8 @@ class ScriptDB:
                    status: str | None = None, exit_code: int | None = None,
                    step_index: int | None = None,
                    trigger_source: str = SOURCE_MANUAL,
-                   failed_by: dict | None = None) -> int:
+                   failed_by: dict | None = None,
+                   output_key: str | None = None) -> int:
         """Append one completed run. Returns its row id.
 
         Timestamps accept a datetime or an ISO string; storing seconds-
@@ -974,13 +983,14 @@ class ScriptDB:
         with self._connect() as conn:
             cur = conn.execute(
                 "INSERT INTO runs (script_id, pipeline_id, kind, name, started_at, "
-                "finished_at, status, exit_code, step_index, trigger_source, failed_by) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "finished_at, status, exit_code, step_index, trigger_source, failed_by, "
+                "output_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (script_id, pipeline_id, kind, name or "",
                  _iso(started_at), _iso(finished_at), status,
                  None if exit_code is None else int(exit_code),
                  step_index, trigger_source,
-                 None if failed_by is None else failurepatterns.to_json(failed_by)),
+                 None if failed_by is None else failurepatterns.to_json(failed_by),
+                 output_key),
             )
             conn.commit()
             return cur.lastrowid
@@ -1002,6 +1012,20 @@ class ScriptDB:
                     reason = failurepatterns.from_json(text)
                     if reason is not None:
                         found[run_id] = reason
+        return found
+
+    def run_outputs(self, run_ids) -> dict[int, str]:
+        ids = [int(i) for i in run_ids]
+        found: dict[int, str] = {}
+        if not ids:
+            return found
+        with self._connect() as conn:
+            for start in range(0, len(ids), 500):
+                chunk = ids[start:start + 500]
+                found.update(conn.execute(
+                    f"SELECT id, output_key FROM runs WHERE id IN "
+                    f"({','.join('?' * len(chunk))}) AND output_key IS NOT NULL",
+                    chunk).fetchall())
         return found
 
     def list_runs(self, *, script_id: int | None = None,
@@ -1062,23 +1086,40 @@ class ScriptDB:
         if days <= 0:
             return 0
         cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
-        with self._connect() as conn:
-            cur = conn.execute("DELETE FROM runs WHERE started_at < ?", (cutoff,))
-            conn.commit()
-            return cur.rowcount
+        return self._delete_runs("started_at < ?", (cutoff,))
 
     def clear_runs(self, *, script_id: int | None = None,
                    pipeline_id: int | None = None) -> int:
         """Delete history for one item, or all of it when given neither."""
+        if script_id is not None:
+            return self._delete_runs("script_id=?", (script_id,))
+        if pipeline_id is not None:
+            return self._delete_runs("pipeline_id=?", (pipeline_id,))
+        return self._delete_runs("1")
+
+    def _delete_runs(self, where: str, args: tuple = ()) -> int:
         with self._connect() as conn:
-            if script_id is not None:
-                cur = conn.execute("DELETE FROM runs WHERE script_id=?", (script_id,))
-            elif pipeline_id is not None:
-                cur = conn.execute("DELETE FROM runs WHERE pipeline_id=?", (pipeline_id,))
-            else:
-                cur = conn.execute("DELETE FROM runs")
+            conn.execute("BEGIN IMMEDIATE")
+            keys = self._output_keys(conn, where, args)
+            removed = conn.execute(f"DELETE FROM runs WHERE {where}", args).rowcount
+            keys -= self._output_keys(conn)
             conn.commit()
-            return cur.rowcount
+        if self.runs_dir is not None:
+            runoutput.remove(self.runs_dir, keys)
+        return removed
+
+    @staticmethod
+    def _output_keys(conn, where: str = "1", args: tuple = ()) -> set[str]:
+        return {r[0] for r in conn.execute(
+            "SELECT DISTINCT output_key FROM runs WHERE output_key IS NOT NULL "
+            f"AND ({where})", args)}
+
+    def sweep_outputs(self) -> int:
+        if self.runs_dir is None:
+            return 0
+        with self._connect() as conn:
+            keep = self._output_keys(conn)
+        return runoutput.sweep(self.runs_dir, keep, datetime.now())
 
     def set_script_color(self, script_id: int, color: str | None) -> None:
         """Set (or clear, with None) a script's card-label highlight key."""

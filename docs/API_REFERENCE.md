@@ -17,7 +17,7 @@ and schedules. All methods open a short-lived connection that commits on
 success and rolls back on error.
 
 ```python
-ScriptDB(db_path: Path = DB_PATH)
+ScriptDB(db_path: Path = DB_PATH, runs_dir: Path | None = None)
 ```
 
 Opens (creating if needed) the database at `db_path` and runs schema setup:
@@ -121,12 +121,14 @@ a pipeline's outcome exists only here.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `record_run(kind, *, name, started_at, finished_at=None, script_id=None, pipeline_id=None, status=None, exit_code=None, step_index=None, trigger_source=SOURCE_MANUAL, failed_by=None)` | `int` (row id) | `kind` is one of `RUN_SCRIPT` / `RUN_STEP` / `RUN_PIPELINE`. Timestamps accept a `datetime` or an ISO string, and are stored at millisecond resolution so a sub-second run doesn't read as `0.0s`. `failed_by` (a dict: rule, common, line, line_no) is stored as JSON in `runs.failed_by` when a failure pattern failed the run. |
+| `record_run(kind, *, name, started_at, finished_at=None, script_id=None, pipeline_id=None, status=None, exit_code=None, step_index=None, trigger_source=SOURCE_MANUAL, failed_by=None, output_key=None)` | `int` (row id) | `kind` is one of `RUN_SCRIPT` / `RUN_STEP` / `RUN_PIPELINE`. Timestamps accept a `datetime` or an ISO string, and are stored at millisecond resolution so a sub-second run doesn't read as `0.0s`. `failed_by` (a dict: rule, common, line, line_no) is stored as JSON in `runs.failed_by` when a failure pattern failed the run. |
 | `run_failures(run_ids)` | `dict[int, dict]` | Why a failure pattern failed each of those runs, for the ones that have a reason; `list_runs` rows stay 11 wide. |
+| `run_outputs(run_ids)` | `dict[int, str]` | The key each of those runs' output was saved under, for the ones that have one; `list_runs` rows stay 11 wide. |
 | `list_runs(*, script_id=None, pipeline_id=None, kinds=None, limit=50)` | list of 11-tuples | Most recent first: `(id, script_id, pipeline_id, kind, name, started_at, finished_at, status, exit_code, step_index, trigger_source)`. Neither id given → whole history. |
 | `last_pipeline_status()` | `dict` | `{pipeline_id: status}` from each pipeline's most recent run — one query per card refresh, not one per card. |
 | `prune_runs(days)` | `int` (rows removed) | `days <= 0` **disables** pruning rather than deleting everything. |
 | `clear_runs(*, script_id=None, pipeline_id=None)` | `int` (rows removed) | Neither given → clears all history. |
+| `sweep_outputs()` | `int` (files removed) | Start-up tidy of `runs_dir`: files no row names after 7 days, then the oldest past 1 GB. 0 without a `runs_dir`. |
 
 ### Schedules
 

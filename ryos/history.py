@@ -167,7 +167,11 @@ def prune_run_history(db, settings: dict) -> int:
         removed = db.prune_runs(days)
     except Exception:
         log.warning("Could not prune run history", exc_info=True)
-        return 0
+        removed = 0
+    try:
+        db.sweep_outputs()
+    except Exception:
+        log.warning("Could not tidy the saved run output", exc_info=True)
     if removed:
         log.info("Pruned %d run history rows older than %d days", removed, days)
     return removed

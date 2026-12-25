@@ -283,6 +283,10 @@ def step_groups_and_scripts(s: Session, project: Path) -> None:
        "and an environment, made through their dialogs")
 
 
+def runs_folder(s: Session) -> Path:
+    return Path(s.db.db_path).parent / "runs"
+
+
 def step_run_and_output(s: Session) -> None:
     hello = s.script_id("Say hello")
     s.card("Project", "Say hello").run_button.click()
@@ -295,6 +299,9 @@ def step_run_and_output(s: Session) -> None:
         problem(f"the script's environment did not reach it: {text!r}")
     if [r[0] for r in s.runs(script_id=hello)] != ["ok"]:
         problem(f"hello's runs: {s.runs(script_id=hello)}")
+    saved = [p.read_text(encoding="utf-8") for p in runs_folder(s).glob("*.txt")]
+    if len(saved) != 1 or "hello world" not in saved[0]:
+        problem(f"the window's run left these files on disk: {saved}")
 
     # A preset from the card's drop-down.
     card = s.card("Project", "Say hello")
@@ -1016,7 +1023,11 @@ def step_restart(s: Session, build, settings_loader) -> None:
     # recent run stays.
     hello = s.script_id("Say hello")
     old = s.db.record_run("script", name="Say hello", script_id=hello,
-                          started_at="2000-01-01T00:00:00", status="ok", exit_code=0)
+                          started_at="2000-01-01T00:00:00", status="ok", exit_code=0,
+                          output_key="20000101-000000-0a1b2c3d")
+    old_file = runs_folder(s) / "20000101-000000-0a1b2c3d.txt"
+    old_file.write_text("old output\n", encoding="utf-8")
+    others = {p for p in runs_folder(s).glob("*.txt") if p != old_file}
     recent = s.db.record_run("script", name="Say hello", script_id=hello,
                              started_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                              status="ok", exit_code=0)
@@ -1049,6 +1060,10 @@ def step_restart(s: Session, build, settings_loader) -> None:
     if old in left or recent not in left:
         problem(f"start-up pruning kept {sorted(left)}: the 2000 run {old} should "
                 f"be gone and the recent run {recent} kept")
+    kept = set(runs_folder(s).glob("*.txt"))
+    if old_file in kept or not others or not others <= kept:
+        problem(f"start-up pruning left {len(kept)} output files of {len(others)} recent "
+                f"ones; the 2000 run's is {'still there' if old_file in kept else 'gone'}")
     win2.quit_app()
     s.pump(0.2)
     ok("restart: groups, scripts, the pipeline, options, theme and the last group "

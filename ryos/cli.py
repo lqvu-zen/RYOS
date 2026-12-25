@@ -49,6 +49,7 @@ from typing import Any, Callable, TextIO
 
 from . import __version__, buildinfo, manage, stats
 from . import history as runhistory
+from . import runoutput
 from .db import SOURCE_CLI, NewerDatabaseError, ScriptDB
 from .headless import (PIPELINE, SCRIPT, TIMEOUT, HeadlessError, HeadlessRunner,
                        Run, Target, resolve)
@@ -345,10 +346,19 @@ def _find(db: ScriptDB, kind: str, ref: str):
         raise manage.ManageError(str(e)) from None
 
 
-def _history_rows(rows: list, failures: dict) -> list[dict]:
+def _output_files(db: ScriptDB, rows: list) -> dict[int, str]:
+    if db.runs_dir is None:
+        return {}
+    files = {run_id: runoutput.path_for(db.runs_dir, key)
+             for run_id, key in db.run_outputs([r[0] for r in rows]).items()}
+    return {run_id: str(path) for run_id, path in files.items() if path.is_file()}
+
+
+def _history_rows(rows: list, failures: dict, outputs: dict) -> list[dict]:
     return [{"id": r[0], "kind": r[3], "name": r[4], "started_at": r[5],
              "finished_at": r[6], "status": r[7], "exit_code": r[8],
-             "step": r[9], "by": r[10], "failed_by": failures.get(r[0])} for r in rows]
+             "step": r[9], "by": r[10], "failed_by": failures.get(r[0]),
+             "output_file": outputs.get(r[0])} for r in rows]
 
 
 def _print_stats(db: ScriptDB, target: Target, as_json: bool, out: TextIO) -> None:
@@ -379,7 +389,7 @@ def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
         rows = manage.history(db, target, max(1, args.limit))
         failures = db.run_failures([r[0] for r in rows])
         if args.json:
-            print(json.dumps(_history_rows(rows, failures)), file=out)
+            print(json.dumps(_history_rows(rows, failures, _output_files(db, rows))), file=out)
         elif not rows:
             print("Nothing has run yet.", file=out)
         else:
@@ -735,12 +745,14 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
                        download_update, updater, settings)
     if settings is None or db is None:
         from .logger import setup_logging
-        from .settings import CLI_LOG_PATH, _load_settings
+        from .settings import CLI_LOG_PATH, RUNS_DIR, _load_settings
         settings = _load_settings() if settings is None else settings
         setup_logging(settings.get("logging_enabled", True),
                       settings.get("log_level", "INFO"), CLI_LOG_PATH)
         try:
-            db = ScriptDB() if db is None else db
+            if db is None:
+                db = ScriptDB()
+                db.runs_dir = RUNS_DIR
         except NewerDatabaseError as e:
             print(f"ryos: {e}", file=err)
             return EXIT_REFUSED

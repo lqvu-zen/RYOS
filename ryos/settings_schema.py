@@ -135,6 +135,10 @@ FIELDS: tuple[Field, ...] = (
           "Warn before running a script outside its group's base folder", OUTPUT),
     Field("history_retention_days", INT, "Keep run history for (days)", OUTPUT,
           minimum=0, help="0 disables pruning; history is kept forever."),
+    Field("keep_run_output", BOOL, "Keep each run's output", OUTPUT,
+          help="Saves the newest 1 MB of each run in the runs folder of RYOS's "
+               "data folder, and deletes it with the run's history. Past 1 GB in "
+               "all, the oldest go. Off: runs started from then on save nothing."),
     # -- Quick Run ---------------------------------------------------------
     Field("quick_run_enabled", BOOL, "Enable the Quick Run bar", QUICK_RUN),
     Field("quick_run_autocomplete", BOOL, "Suggest as you type", QUICK_RUN),

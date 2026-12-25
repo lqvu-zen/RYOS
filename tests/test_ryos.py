@@ -11980,3 +11980,277 @@ class TestRunStats(unittest.TestCase):
                          stats.StepFailures(2, "first", 1))
         self.assertEqual(stats.compute(runs[:199], [old]).fails_most,
                          stats.StepFailures(1, "old", 1))
+
+
+from ryos import runoutput  # noqa: E402
+
+
+class TestRunOutput(unittest.TestCase):
+    """One run's saved output file (ryos/runoutput.py), with a small cap."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.path = self.tmp / "runs" / "20261224-101500-0a1b2c3d.txt"
+
+    def output(self, limit=200):
+        out = runoutput.RunOutput(self.path, limit)
+        self.addCleanup(out.close)
+        return out
+
+    def test_the_limits(self):
+        self.assertEqual((runoutput.MAX_BYTES, runoutput.MAX_TOTAL_BYTES,
+                          runoutput.ORPHAN_DAYS), (1048576, 1073741824, 7))
+
+    def test_a_key_starts_with_the_time_and_never_repeats(self):
+        now = datetime.datetime(2026, 12, 24, 10, 15, 0)
+        first, second = runoutput.new_key(now), runoutput.new_key(now)
+        self.assertRegex(first, r"^20261224-101500-[0-9a-f]{8}$")
+        self.assertNotEqual(first, second)
+
+    def test_text_is_saved_as_it_came(self):
+        out = self.output()
+        out.write("")
+        self.assertFalse(self.path.exists())
+        out.write("one\n")
+        out.write("caf\u00e9 \u2713 \udc80\n")
+        out.flush()
+        self.assertEqual(self.path.read_bytes(), b"one\ncaf\xc3\xa9 \xe2\x9c\x93 ?\n")
+
+    def test_the_newest_lines_are_kept_under_the_marker(self):
+        out = self.output()
+        for i in range(500):
+            out.write(f"line {i:03}\n")
+            out.flush()
+            self.assertLessEqual(self.path.stat().st_size, 400)
+        out.close()
+        data = self.path.read_bytes()
+        self.assertLessEqual(len(data), 200)
+        lines = data.decode("utf-8").splitlines()
+        self.assertEqual(lines[0], "[Earlier output was dropped: RYOS keeps the "
+                                   "newest 1 MB of a run.]")
+        self.assertEqual(lines[-1], "line 499")
+        self.assertGreaterEqual(len(lines), 8)
+        self.assertEqual(lines[1:], [f"line {i:03}" for i in
+                                     range(501 - len(lines), 500)])
+
+    def test_one_write_past_the_cap_keeps_its_end(self):
+        out = self.output()
+        out.write("first\n")
+        out.write("".join(f"line {i:03}\n" for i in range(500)))
+        out.flush()
+        data = self.path.read_bytes()
+        self.assertLessEqual(len(data), 200)
+        self.assertTrue(data.startswith(b"[Earlier output was dropped"))
+        self.assertTrue(data.endswith(b"line 498\nline 499\n"))
+
+    def test_a_long_line_is_cut_between_characters(self):
+        for pad in range(3):
+            with self.subTest(pad=pad):
+                out = self.output(200 + pad)
+                out.write("\u2713" * 400)
+                out.close()
+                data = self.path.read_bytes()
+                self.assertLessEqual(len(data), 200 + pad)
+                kept = data.decode("utf-8").splitlines()[1]
+                self.assertEqual(set(kept), {"\u2713"})
+                self.assertGreater(len(kept), 30)
+                self.path.unlink()
+
+    def test_text_after_a_close_is_added(self):
+        out = self.output()
+        out.write("before\n")
+        out.close()
+        out.write("after\n")
+        out.close()
+        self.assertEqual(self.path.read_bytes(), b"before\nafter\n")
+
+    def test_a_folder_that_cannot_be_made_is_one_warning(self):
+        self.path.parent.write_text("a file, not a folder", encoding="utf-8")
+        out = self.output()
+        with self.assertLogs("ryos.runoutput", "WARNING") as logs:
+            out.write("one\n")
+            out.write("two\n")
+            out.flush()
+            out.close()
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual(self.path.parent.read_text(encoding="utf-8"),
+                         "a file, not a folder")
+
+    def test_a_write_that_fails_midway_is_one_warning(self):
+        class Broken:
+            closed = 0
+
+            def write(self, _data):
+                raise OSError(28, "No space left on device")
+
+            def close(self):
+                self.closed += 1
+                raise OSError(28, "No space left on device")
+
+        out = self.output()
+        out.write("one\n")
+        out._file.close()
+        out._file = broken = Broken()
+        with self.assertLogs("ryos.runoutput", "WARNING") as logs:
+            out.write("two\n")
+            out.write("three\n")
+            out.close()
+        self.assertEqual((len(logs.records), broken.closed), (1, 1))
+        self.assertEqual(self.path.read_bytes(), b"one\n")
+
+
+class TestRunOutputStorage(unittest.TestCase):
+    """The key in the history row, and files that go with their rows."""
+
+    OLD, NEW, SHARED = ("20260101-000000-00000001", "20260101-000000-00000002",
+                        "20260101-000000-00000003")
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.runs = self.tmp / "runs"
+        self.runs.mkdir()
+        self.db = ScriptDB(self.tmp / "t.db", runs_dir=self.runs)
+        self.db.create_group("G")
+        self.sid = self.db.add("S", "/s.py", "", "", "G")
+        self.now = datetime.datetime.now()
+
+    def saved(self, name, days_old=0.0, size=4):
+        path = self.runs / name
+        path.write_bytes(b"x" * size)
+        stamp = (self.now - datetime.timedelta(days=days_old)).timestamp()
+        os.utime(path, (stamp, stamp))
+        return path
+
+    def record(self, key, days_old=0, kind=RUN_SCRIPT, **ids):
+        return self.db.record_run(
+            kind, name="S", started_at=self.now - datetime.timedelta(days=days_old),
+            status="ok", output_key=key, **(ids or {"script_id": self.sid}))
+
+    def left(self):
+        return sorted(p.name for p in self.runs.iterdir())
+
+    def test_the_migration_adds_one_empty_column_and_is_safe_twice(self):
+        from contextlib import closing
+        from ryos.db import _migrate_run_output
+        with closing(sqlite3.connect(":memory:")) as conn:
+            conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY, status TEXT)")
+            conn.execute("INSERT INTO runs (status) VALUES ('ok')")
+            _migrate_run_output(conn)
+            _migrate_run_output(conn)
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(runs)")],
+                             ["id", "status", "output_key"])
+            self.assertEqual(conn.execute("SELECT output_key FROM runs").fetchall(),
+                             [(None,)])
+
+    def test_every_fixture_upgrades_with_no_key_set(self):
+        from contextlib import closing
+        fixtures = sorted(FIXTURE_DBS.glob("*.db"))
+        self.assertTrue(fixtures)
+        for fixture in fixtures:
+            with self.subTest(fixture=fixture.name):
+                copy = self.tmp / fixture.name
+                shutil.copyfile(fixture, copy)
+                ScriptDB(copy)
+                with closing(sqlite3.connect(copy)) as conn:
+                    self.assertEqual(
+                        conn.execute("PRAGMA user_version").fetchone(), (12,))
+                    self.assertEqual(conn.execute(
+                        "SELECT COUNT(*) FROM runs WHERE output_key IS NOT NULL").fetchone(),
+                        (0,))
+
+    def test_run_outputs_gives_only_rows_with_a_key(self):
+        with_key, without = self.record(self.NEW), self.record(None)
+        self.assertEqual(self.db.run_outputs([with_key, without]), {with_key: self.NEW})
+        self.assertEqual(self.db.run_outputs([]), {})
+        self.assertEqual(self.db.run_outputs(range(with_key, with_key + 1200)),
+                         {with_key: self.NEW})
+        self.assertEqual({len(r) for r in self.db.list_runs()}, {11})
+
+    def test_pruning_takes_the_file_with_its_row(self):
+        self.record(self.OLD, days_old=200)
+        self.record(self.NEW, days_old=1)
+        self.saved(f"{self.OLD}.txt")
+        self.saved(f"{self.NEW}.txt")
+        self.assertEqual(self.db.prune_runs(0), 0)
+        self.assertEqual(self.left(), [f"{self.OLD}.txt", f"{self.NEW}.txt"])
+        self.assertEqual(self.db.prune_runs(90), 1)
+        self.assertEqual(self.left(), [f"{self.NEW}.txt"])
+
+    def test_a_shared_file_goes_with_its_last_row(self):
+        pid = self.db.create_pipeline("P", "G")
+        self.record(self.SHARED, kind=RUN_STEP, script_id=self.sid, pipeline_id=pid)
+        self.record(self.SHARED, kind=RUN_PIPELINE, pipeline_id=pid)
+        self.record(self.NEW)
+        self.saved(f"{self.SHARED}.txt")
+        self.saved(f"{self.NEW}.txt")
+        self.assertEqual(self.db.clear_runs(script_id=self.sid), 2)
+        self.assertEqual(self.left(), [f"{self.SHARED}.txt"])
+        self.assertEqual(self.db.clear_runs(pipeline_id=pid), 1)
+        self.assertEqual(self.left(), [])
+
+    def test_deleting_the_script_keeps_its_file(self):
+        self.record(self.NEW)
+        self.saved(f"{self.NEW}.txt")
+        self.db.delete(self.sid)
+        self.assertEqual(self.left(), [f"{self.NEW}.txt"])
+        self.assertEqual(self.db.clear_runs(), 1)
+        self.assertEqual(self.left(), [])
+
+    def test_without_a_runs_folder_nothing_is_deleted(self):
+        self.record(self.NEW)
+        self.saved(f"{self.NEW}.txt", days_old=30)
+        plain = ScriptDB(self.tmp / "t.db")
+        self.assertEqual(plain.clear_runs(), 1)
+        self.assertEqual(plain.sweep_outputs(), 0)
+        self.assertEqual(self.left(), [f"{self.NEW}.txt"])
+
+    def test_the_start_up_tidy_takes_only_old_files_with_no_row(self):
+        from ryos.history import prune_run_history
+        self.record(self.NEW)
+        self.saved(f"{self.NEW}.txt", days_old=30)
+        self.saved("20260101-000000-0000000a.txt", days_old=8)
+        self.saved("20260101-000000-0000000b.txt", days_old=6)
+        self.saved("notes.txt", days_old=30)
+        self.saved("20260101-000000-0000000c.log", days_old=30)
+        self.assertEqual(prune_run_history(self.db, {"history_retention_days": 0}), 0)
+        self.assertEqual(self.left(), [f"{self.NEW}.txt", "20260101-000000-0000000b.txt",
+                                       "20260101-000000-0000000c.log", "notes.txt"])
+
+    def test_a_tidy_that_fails_does_not_stop_start_up(self):
+        from ryos.history import prune_run_history
+        self.record(self.OLD, days_old=200)
+        with (mock.patch.object(self.db, "sweep_outputs", side_effect=OSError("no")),
+              self.assertLogs("ryos.history", "WARNING")):
+            self.assertEqual(prune_run_history(self.db, {}), 1)
+
+    def test_the_total_limit_removes_the_oldest_first(self):
+        names = [f"20260101-000000-0000000{i}.txt" for i in range(1, 5)]
+        for name, age in zip(names, (1, 4, 2, 3)):
+            self.saved(name, days_old=age, size=100)
+        self.saved("notes.txt", days_old=9, size=1000)
+        keep = {n[:-4] for n in names}
+        self.assertEqual(runoutput.sweep(self.runs, keep, self.now, max_total=400), 0)
+        self.assertEqual(runoutput.sweep(self.runs, keep, self.now, max_total=250), 2)
+        self.assertEqual(self.left(), [names[0], names[2], "notes.txt"])
+
+    def test_a_file_that_cannot_be_removed_is_passed_over(self):
+        names = [f"20260101-000000-0000000{i}.txt" for i in range(1, 4)]
+        for name, age in zip(names, (3, 2, 1)):
+            self.saved(name, days_old=age, size=100)
+        real = Path.unlink
+
+        def unlink(path, missing_ok=False):
+            if path.name == names[0]:
+                raise PermissionError(13, "in use")
+            real(path, missing_ok=missing_ok)
+
+        with mock.patch.object(Path, "unlink", unlink):
+            self.assertEqual(runoutput.sweep(self.runs, set(), self.now, max_total=200), 1)
+        self.assertEqual(self.left(), [names[0], names[2]])
+
+    def test_a_missing_folder_is_nothing_to_tidy(self):
+        self.assertEqual(runoutput.sweep(self.tmp / "none", set(), self.now), 0)

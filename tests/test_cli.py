@@ -1247,6 +1247,40 @@ class TestCtrlC(unittest.TestCase):
         self.assertEqual(beat.read_text(), last, "the script was still running")
 
 
+class TestKeptOutput(unittest.TestCase):
+    """A real `ryos run` in its own process: the output it leaves on disk."""
+
+    def test_a_run_leaves_a_file_and_history_json_names_it(self):
+        data = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, data, ignore_errors=True)
+        env = {**os.environ, "APPDATA": str(data), "LOCALAPPDATA": str(data / "local"),
+               "RYOS_NO_REGISTRY": "1", "RYOS_NO_TOASTS": "1", "PYTHONIOENCODING": "utf-8"}
+        script = data / "hello.py"
+        script.write_text("print('kept on disk')\n", encoding="utf-8")
+
+        def ryos(*argv):
+            done = subprocess.run([sys.executable, "-m", "ryos", *argv], cwd=ROOT, env=env,
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  timeout=60)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            return done.stdout
+
+        ryos("add", str(script), "--name", "hello", "--yes")
+        ryos("run", "hello")
+        files = list((data / "RYOS" / "runs").iterdir())
+        self.assertEqual(len(files), 1, files)
+        self.assertTrue(files[0].read_text(encoding="utf-8").startswith("kept on disk\n"))
+
+        ScriptDB(data / "RYOS" / "scripts.db").record_run(
+            "script", name="unsaved", started_at="2020-01-01T00:00:00", status="ok")
+        rows = json.loads(ryos("history", "--json"))
+        self.assertEqual([(r["name"], r["output_file"]) for r in rows],
+                         [("hello", str(files[0])), ("unsaved", None)])
+        files[0].unlink()
+        rows = json.loads(ryos("history", "--json"))
+        self.assertEqual([r["output_file"] for r in rows], [None, None])
+
+
 class TestTheRealEntryPoint(unittest.TestCase):
     def test_takes_no_lock_writes_no_startup_entry_and_imports_no_qt(self):
         data = Path(tempfile.mkdtemp())

@@ -30,6 +30,7 @@ from .job_controller import JobController
 from .jobs import Job, JobRegistry
 from .logger import get_logger
 from .runner import run_subprocess, terminate_tree
+from .runoutput import RunOutput, new_key, path_for
 from .settings import _SETTINGS_DEFAULTS
 
 #: How often the host drains the queue: output appears at this rate.
@@ -71,9 +72,10 @@ class JobHost:
         self._on_status = on_status
         self._on_output = on_output
         self._on_finished = on_finished
+        self._outputs: dict[str, tuple[int, RunOutput]] = {}
         self.controller = JobController(
             self.registry, self.queue, self.db,
-            on_output=on_output, on_status=on_status, on_notify=on_notify,
+            on_output=self._output, on_status=on_status, on_notify=on_notify,
             on_started=on_started, on_finish=self._finish, on_rename=on_renamed,
             launch=self._launch, on_step=on_step,
             base_notes=base_notes,
@@ -85,7 +87,10 @@ class JobHost:
 
         True when ``budget`` ran out with items left (see JobController.pump).
         """
-        return self.controller.pump(budget, coalesce=coalesce)
+        try:
+            return self.controller.pump(budget, coalesce=coalesce)
+        finally:
+            self._settle_outputs()
 
     def stop_all(self) -> None:
         """Terminate everything still running.
@@ -95,6 +100,8 @@ class JobHost:
         """
         for job in self.registry.all():
             self.stop_job(job)
+        for _job_id, output in self._outputs.values():
+            output.close()
 
     def stop_job(self, job: Job) -> None:
         """Stop one job. It stays registered until it actually finishes, which
@@ -111,7 +118,37 @@ class JobHost:
         "running" to a schedule, which would then never fire again.
         """
         self.registry.remove(job.job_id)
+        kept = self._outputs.get(job.tab_key)
+        if kept is not None:
+            kept[1].close()
+            if not self.controller.is_live(job.job_id):
+                del self._outputs[job.tab_key]
         self._on_finished(job)
+
+    def _new_output_key(self) -> str | None:
+        if self.db.runs_dir is None or not self.settings.get(
+                "keep_run_output", _SETTINGS_DEFAULTS["keep_run_output"]):
+            return None
+        return new_key(datetime.now())
+
+    def _keep_output(self, job: Job) -> None:
+        if job.output_key is not None and self.db.runs_dir is not None:
+            self._outputs[job.tab_key] = (
+                job.job_id, RunOutput(path_for(self.db.runs_dir, job.output_key)))
+
+    def _output(self, tab_key: str, text: str, *rest) -> None:
+        kept = self._outputs.get(tab_key)
+        if kept is not None:
+            kept[1].write(text)
+        self._on_output(tab_key, text, *rest)
+
+    def _settle_outputs(self) -> None:
+        for tab_key, (job_id, output) in list(self._outputs.items()):
+            if self.controller.is_live(job_id):
+                output.flush()
+            else:
+                output.close()
+                del self._outputs[tab_key]
 
     def _max_jobs(self) -> int:
         return self.settings.get("max_parallel_jobs",
@@ -177,10 +214,12 @@ class JobHost:
         job = self.controller.new_job("script", script_id=script_id,
                                       pipeline_id=None, name=name,
                                       group=plan.group, trigger=trigger,
-                                      usual_seconds=self._usual("script", script_id))
+                                      usual_seconds=self._usual("script", script_id),
+                                      output_key=self._new_output_key())
+        self._keep_output(job)
         job.start_time = datetime.now()
         if plan.note:
-            self._on_output(job.tab_key, plan.note, "info")
+            self._output(job.tab_key, plan.note, "info")
         self._launch(job, plan.spec, name, script_id)
         return job
 
@@ -204,7 +243,9 @@ class JobHost:
             name=name, group=plan.group, pipeline_name=name,
             pipeline_queue=steps, pipeline_total=len(steps),
             trigger=trigger,
-            usual_seconds=self._usual("pipeline", pipeline_id))
+            usual_seconds=self._usual("pipeline", pipeline_id),
+            output_key=self._new_output_key())
+        self._keep_output(job)
         job.start_time = datetime.now()
         self.controller.run_next_pipeline_step(job)
         return job

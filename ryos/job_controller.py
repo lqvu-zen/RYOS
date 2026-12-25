@@ -187,6 +187,9 @@ class JobController:
         """True when a positive cap is set and the registry is already that full."""
         return max_jobs > 0 and len(self._registry) >= max_jobs
 
+    def is_live(self, job_id: int) -> bool:
+        return job_id in self._released or self._registry.get(job_id) is not None
+
     def _notes_for(self, trigger: str) -> bool:
         return self._base_notes and basefolder.notes_for(trigger)
 
@@ -262,6 +265,7 @@ class JobController:
         pipeline_total: int = 0,
         trigger: str = SOURCE_MANUAL,
         usual_seconds: float | None = None,
+        output_key: str | None = None,
     ) -> Job:
         """Allocate, construct, and register a job; fire on_started; return it."""
         job_id = self._registry.new_id()
@@ -273,6 +277,7 @@ class JobController:
             pipeline_total=pipeline_total,
             trigger=trigger,
             usual_seconds=usual_seconds,
+            output_key=output_key,
         )
         self._registry.add(job)
         self._on_started(job)
@@ -599,6 +604,7 @@ class JobController:
                 finished_at=finished_at, status=status, exit_code=exit_code,
                 step_index=token if isinstance(token, int) else None,
                 trigger_source=SOURCE_PIPELINE, failed_by=failed_by,
+                output_key=job.output_key,
             )
             job.step_failed_by[token] = failed_by
             # Retry first: a step with attempts left is relaunched under the
@@ -700,6 +706,7 @@ class JobController:
                     pipeline_id=job.pipeline_id, started_at=job.start_time,
                     finished_at=finished_at, status=STOPPED,
                     step_index=job.pipeline_step_idx, trigger_source=job.trigger,
+                    output_key=job.output_key,
                 )
                 job.outcome = STOPPED
                 self._on_finish(job)
@@ -722,6 +729,7 @@ class JobController:
                     pipeline_id=job.pipeline_id, started_at=job.start_time,
                     finished_at=finished_at, status="ok",
                     step_index=total, trigger_source=job.trigger,
+                    output_key=job.output_key,
                 )
                 job.outcome = "ok"
                 self._on_finish(job)
@@ -741,6 +749,7 @@ class JobController:
                     pipeline_id=job.pipeline_id, started_at=job.start_time,
                     finished_at=finished_at, status="error",
                     step_index=failed_at, trigger_source=job.trigger,
+                    output_key=job.output_key,
                 )
                 step_hit = job.step_failed_by.get(failed_at)
                 if step_hit:
@@ -756,7 +765,7 @@ class JobController:
                 RUN_SCRIPT, name=job.name, script_id=sid,
                 started_at=job.start_time, finished_at=finished_at,
                 status=status, exit_code=exit_code, trigger_source=job.trigger,
-                failed_by=failed_by,
+                failed_by=failed_by, output_key=job.output_key,
             )
             job.failed_by = failed_by
             if status == "ok":

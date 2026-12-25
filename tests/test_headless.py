@@ -6,8 +6,10 @@ its own throwaway database and folder.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
+import sqlite3
 import sys
 import tempfile
 import time
@@ -20,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from ryos.db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,  # noqa: E402
                      SOURCE_AGENT,
-                     SOURCE_CLI, ScriptDB)
+                     SOURCE_CLI, SOURCE_SCHEDULE, TRIGGER_WITH, ScriptDB)
 from ryos.headless import (MAX_LINES, PIPELINE, SCRIPT, TIMEOUT,  # noqa: E402
                            HeadlessError, HeadlessRunner, Run, Target, resolve)
 from ryos.jobs import STOPPED  # noqa: E402
@@ -405,6 +407,158 @@ class TestRunningAPipeline(_Base):
         pid = self.db.create_pipeline("empty", "A")
         with self.assertRaisesRegex(HeadlessError, "Empty Pipeline"):
             self.runner.start_pipeline(self.target(PIPELINE, pid))
+
+
+class TestKeptOutput(_Base):
+    """Every run's output on disk, under the one key all its rows carry."""
+
+    def setUp(self):
+        super().setUp()
+        self.runs = self.tmp / "runs"
+        self.db.runs_dir = self.runs
+
+    def keys(self):
+        with contextlib.closing(sqlite3.connect(self.tmp / "t.db")) as conn:
+            return [r[0] for r in conn.execute("SELECT output_key FROM runs ORDER BY id")]
+
+    def text(self):
+        files = list(self.runs.iterdir())
+        self.assertEqual(len(files), 1, files)
+        return files[0].read_bytes().decode("utf-8")
+
+    def test_a_script_leaves_its_output(self):
+        sid = self.script("hello", "print('one')\nprint('two')\n")
+        run = self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertEqual(run.status, "ok")
+        text = self.text()
+        self.assertTrue(text.startswith("one\ntwo\n"), text)
+        self.assertRegex(text, r"\n  exit code 0  ·  \d\d:\d\d:\d\d\n$")
+        self.assertEqual([f"{k}.txt" for k in self.keys()],
+                         [p.name for p in self.runs.iterdir()])
+
+    def test_output_is_on_disk_while_the_run_goes(self):
+        sid = self.script("slow", "import time\nprint('started', flush=True)\n"
+                                  "time.sleep(60)\n")
+        run = self.runner.start_script(self.target(SCRIPT, sid))
+        deadline = time.monotonic() + 20
+        while "started" not in run.lines and time.monotonic() < deadline:
+            self.runner.step()
+            time.sleep(0.02)
+        self.assertEqual(self.text(), "started\n")
+        self.runner.stop(run)
+        self.runner.wait(run, 30)
+
+    def test_a_pipeline_leaves_one_file_for_all_its_rows(self):
+        marker = self.tmp / "tried"
+        flaky = self.script("flaky", (
+            "import pathlib, sys\n"
+            f"m = pathlib.Path({str(marker)!r})\n"
+            "if not m.exists():\n"
+            "    m.write_text('x')\n    print('first try')\n    sys.exit(1)\n"
+            "print('second try')\n"))
+        left = self.script("left", "print('from left')\n")
+        right = self.script("right", "print('from right')\n")
+        pid = self.db.create_pipeline("ship", "A")
+        steps = [self.db.add_pipeline_step(pid, sid) for sid in (flaky, left, right)]
+        self.db.set_step_policy(steps[0], retries=1)
+        self.db.set_step_trigger_mode(steps[2], TRIGGER_WITH)
+        run = self.runner.wait(self.runner.start_pipeline(self.target(PIPELINE, pid)), 30)
+        self.assertEqual(run.status, "ok")
+        keys = self.keys()
+        self.assertEqual((len(keys), len(set(keys))), (5, 1))
+        text = self.text()
+        self.assertEqual(f"{keys[0]}.txt", next(self.runs.iterdir()).name)
+        said = ["Step 1/3:  flaky", "first try", "retry 1/1: flaky", "second try",
+                "Steps 2-3/3 (concurrent):  left, right", "Pipeline complete"]
+        self.assertEqual(sorted(said, key=text.find), said)
+        for wanted in (*said, "[left] from left\n", "[right] from right\n"):
+            self.assertIn(wanted, text)
+
+    def test_a_failed_or_stopped_pipeline_row_names_the_file_too(self):
+        bad = self.script("bad", "import sys\nsys.exit(1)\n")
+        slow = self.script("slow", "import time\ntime.sleep(60)\n")
+        for sid, stop, status in ((bad, False, "error"), (slow, True, STOPPED)):
+            with self.subTest(status=status):
+                pid = self.db.create_pipeline(status, "A")
+                self.db.add_pipeline_step(pid, sid)
+                run = self.runner.start_pipeline(self.target(PIPELINE, pid))
+                if stop:
+                    self.runner.stop(run)
+                self.assertEqual(self.runner.wait(run, 30).status, status)
+                rows = [r[0] for r in self.db.list_runs(pipeline_id=pid)]
+                keys = self.db.run_outputs(rows)
+                self.assertEqual((len(rows), len(keys), len(set(keys.values()))), (2, 2, 1))
+                self.assertTrue((self.runs / f"{keys[rows[0]]}.txt").is_file())
+
+    def test_a_released_launchers_file_is_within_the_cap_as_it_is_released(self):
+        clock = [0.0]
+        runner = HeadlessRunner(self.db, {"launcher_release_seconds": 1},
+                                clock=lambda: clock[0])
+        self.addCleanup(runner.stop_all)
+        sid = self.script("server", "import time\nfor i in range(15000):\n"
+                                    "    print('x' * 99)\n"
+                                    "print('up', flush=True)\ntime.sleep(60)\n",
+                          detached=1)
+        run = runner.start_script(self.target(SCRIPT, sid))
+        deadline = time.monotonic() + 30
+        while "up" not in run.lines and time.monotonic() < deadline:
+            runner.step()
+            time.sleep(0.02)
+        saved, = self.runs.iterdir()
+        self.assertGreater(saved.stat().st_size, 1_500_000)
+        clock[0] = 2.0
+        runner.step()
+        self.assertEqual(run.status, "ok")
+        self.assertLessEqual(saved.stat().st_size, 1_048_576)
+        self.assertTrue(saved.read_bytes().endswith(b"x\nup\n"))
+
+    def test_a_scheduled_run_leaves_its_output(self):
+        sid = self.script("nightly", "print('good night')\n")
+        now = datetime.now()
+        self.db.add_schedule("script", script_id=sid, spec_type="interval",
+                             spec='{"minutes": 60}',
+                             enabled=True, next_run_at=now - timedelta(seconds=5))
+        self.assertEqual(self.runner.host.run_due_schedules(now), 1)
+        deadline = time.monotonic() + 30
+        while self.runner.host.registry and time.monotonic() < deadline:
+            self.runner.step()
+            time.sleep(0.02)
+        self.assertEqual(self.db.list_runs(script_id=sid)[0][10], SOURCE_SCHEDULE)
+        self.assertTrue(self.text().startswith("good night\n"))
+
+    def test_a_released_launcher_keeps_adding_to_its_file(self):
+        go = self.tmp / "go"
+        sid = self.script("server", (
+            "import pathlib, time\n"
+            "print('up', flush=True)\n"
+            f"while not pathlib.Path({str(go)!r}).exists():\n    time.sleep(0.05)\n"
+            "print('later', flush=True)\n"), detached=1)
+        run = self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertEqual((run.status, run.exit_code), ("ok", None))
+        go.write_text("", encoding="utf-8")
+        deadline = time.monotonic() + 30
+        while self.runner.host._outputs and time.monotonic() < deadline:
+            self.runner.step()
+            time.sleep(0.02)
+        self.assertEqual(self.runner.host._outputs, {})
+        self.assertTrue(self.text().startswith("up\nlater\n"), self.text())
+
+    def test_off_saves_nothing_from_the_next_run_on(self):
+        sid = self.script("hello", "print('one')\n")
+        self.runner.host.settings["keep_run_output"] = False
+        run = self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertEqual(run.status, "ok")
+        self.assertFalse(self.runs.exists())
+        self.assertEqual(self.keys(), [None])
+
+    def test_a_folder_that_cannot_be_made_does_not_break_the_run(self):
+        self.runs.write_text("in the way", encoding="utf-8")
+        sid = self.script("hello", "print('one')\n")
+        with self.assertLogs("ryos.runoutput", "WARNING") as logs:
+            run = self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
+        self.assertEqual((run.status, run.exit_code, run.lines[0]), ("ok", 0, "one"))
+        self.assertEqual(len(logs.records), 1)
+        self.assertEqual([r[7] for r in self.db.list_runs(script_id=sid)], ["ok"])
 
 
 class TestRunOutput(unittest.TestCase):
