@@ -9,6 +9,7 @@ instance lock, writes run-at-login or imports Qt.
 from __future__ import annotations
 
 import contextlib
+import datetime
 import io
 import json
 import os
@@ -403,6 +404,45 @@ class TestEditRemove(_Manage):
         self.assertEqual((rows[0]["name"], rows[0]["status"], rows[0]["by"]),
                          ("backup", "ok", SOURCE_CLI))
         self.assertEqual(self.rebuilt, 0)          # reading changes nothing
+
+    def test_history_stats(self):
+        start = datetime.datetime(2026, 10, 5, 10, 0, 0)
+
+        def record(kind, minute, status, seconds=1, name="x", **ids):
+            began = start + datetime.timedelta(minutes=minute)
+            self.db.record_run(kind, name=name, started_at=began,
+                               finished_at=began + datetime.timedelta(seconds=seconds),
+                               status=status, **ids)
+
+        pid = self.db.create_pipeline("ship", "Tools")
+        self.assertEqual(self.ryos("history", "Tools/backup", "--stats"),
+                         (0, "No finished runs yet.\n", ""))
+        for minute, seconds in enumerate((10, 10, 10, 12, 12, 12)):
+            record("script", minute, "ok", seconds, script_id=self.sid)
+        code, out, _ = self.ryos("history", "Tools/backup", "--stats", "--limit", "1")
+        self.assertEqual((code, out), (0, "Success rate: 100%, 6 of 6 finished runs\n"
+                                          "Usual time: 11s, lately 20% slower\n"))
+        found = json.loads(self.ryos("history", "Tools/backup", "--stats", "--json")[1])
+        self.assertEqual(found["trend"], {"direction": "slower", "percent": 20})
+
+        for minute, status in enumerate(("ok", "ok", "error", "error", "stopped")):
+            record("pipeline", minute, status, pipeline_id=pid)
+        for minute in (2, 3, 4):
+            record("step", minute, "error", name="build", script_id=self.sid,
+                   pipeline_id=pid, step_index=2)
+        code, out, _ = self.ryos("history", "ship", "--pipeline", "--stats")
+        self.assertEqual((code, out), (0, "Success rate: 50%, 2 of 4 finished runs\n"
+                                          "Fails most: step 2 build, 3 times\n"))
+        code, out, _ = self.ryos("history", "ship", "--pipeline", "--stats", "--json")
+        self.assertEqual((code, json.loads(out)), (0, {
+            "id": pid, "kind": "pipeline", "name": "ship", "runs": 5, "passed": 2,
+            "failed": 2, "stopped": 1, "success_percent": 50, "usual_seconds": None,
+            "trend": None, "fails_most": {"step": 2, "name": "build", "count": 3}}))
+
+        code, out, err = self.ryos("history", "--stats")
+        self.assertEqual((code, out), (125, ""))
+        self.assertIn("--stats needs a script, or a pipeline with --pipeline.", err)
+        self.assertEqual(self.rebuilt, 0)
 
     def test_history_shows_a_pattern_failure(self):
         cli.main(["run", "Tools/backup"], db=self.db, settings={}, out=io.StringIO(),

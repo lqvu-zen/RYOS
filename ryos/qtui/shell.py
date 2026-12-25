@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
                                QScrollArea, QSizePolicy,
                                QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import activity, basefolder, bugreport, buildinfo, estimate, suggestion
+from .. import activity, basefolder, bugreport, buildinfo, estimate, stats, suggestion
 from .. import (__version__, cardmenu, cardstyle, configio, detail, grouping,
                notifications, outputpanel, pipelinesteps, screens, scriptform,
                search, sections, selection, selfupdate, swap, traypolicy, updates)
@@ -534,7 +534,8 @@ class MainWindow(QMainWindow):
             last_run=self._last_run_of,
             can_open_output=lambda kind, item_id: self._output_of(kind, item_id) is not None,
             open_output=self._open_output_of,
-            running_job=self._own_job_of)
+            running_job=self._own_job_of,
+            stats_facts=self._stats_facts_of)
         self.outer = QSplitter(Qt.Orientation.Horizontal)
         self.outer.setObjectName("outerSplit")
         self.outer.addWidget(self.splitter)
@@ -2945,7 +2946,9 @@ class MainWindow(QMainWindow):
                 dlg.startup = self._startup
                 self.run_dialog(dlg)
             else:
-                self.run_dialog(RunHistoryDialog(self, db=db, title=name, **ids))
+                dlg = RunHistoryDialog(self, db=db, title=name, **ids)
+                dlg.view.cleared.connect(self.detail.refresh)
+                self.run_dialog(dlg)
             return
         elif key == cardmenu.EDIT and kind == cardmenu.PIPELINE:
             self._edit_pipeline(item_id, name)
@@ -3587,6 +3590,11 @@ class MainWindow(QMainWindow):
                else {"script_id": item_id})
         return detail.last_run_row(self._db.list_runs(limit=20, **ids), kind)
 
+    def _stats_facts_of(self, kind: str, item_id: int) -> list:
+        if self._db is None:
+            return []
+        return stats.facts(stats.for_item(self._db, kind, item_id))
+
     def _output_of(self, kind: str, item_id: int):
         """The output tab of the item's latest run, while it is still open."""
         return self._output_tabs.get(self._latest_tab.get((kind, item_id), ""))
@@ -3602,7 +3610,9 @@ class MainWindow(QMainWindow):
         from .smalldialogs import RunHistoryView
         ids = ({"pipeline_id": item_id} if kind == cardmenu.PIPELINE
                else {"script_id": item_id})
-        return RunHistoryView(db=self._db, **ids)
+        view = RunHistoryView(db=self._db, **ids)
+        view.cleared.connect(self.detail.refresh)
+        return view
 
     def select_item(self, kind: str, item_id: int,
                     section: str = sections.SCRIPTS) -> None:

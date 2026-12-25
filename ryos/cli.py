@@ -10,7 +10,7 @@ the window.
     ryos remove <script> [--yes]
     ryos list --group G                       (only that group)
     ryos preset add <script> <label> --params="..."   |   ryos preset remove <script> <label>
-    ryos history [<script>] [--pipeline] [--limit N] [--json]
+    ryos history [<script>] [--pipeline] [--limit N] [--stats] [--json]
     ryos version [--check]
     ryos verify <zip>                         (a zip downloaded by hand, with SHA256SUMS.txt and its .sig beside it)
     ryos update [--rollback] [--yes]          (download, check and install the newer release, or roll back)
@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
-from . import __version__, buildinfo, manage
+from . import __version__, buildinfo, manage, stats
 from . import history as runhistory
 from .db import SOURCE_CLI, NewerDatabaseError, ScriptDB
 from .headless import (PIPELINE, SCRIPT, TIMEOUT, HeadlessError, HeadlessRunner,
@@ -196,6 +196,10 @@ def _parser() -> argparse.ArgumentParser:
     hi.add_argument("--pipeline", action="store_true", help="REF names a pipeline.")
     hi.add_argument("--limit", type=int, default=20, metavar="N")
     hi.add_argument("--json", action="store_true", help="Print JSON.")
+    hi.add_argument("--stats", action="store_true",
+                    help="Print the item's success rate, usual time and the step that "
+                         "fails most, instead of its runs (over its newest 200; "
+                         "--limit doesn't apply).")
     return p
 
 
@@ -347,12 +351,31 @@ def _history_rows(rows: list, failures: dict) -> list[dict]:
              "step": r[9], "by": r[10], "failed_by": failures.get(r[0])} for r in rows]
 
 
+def _print_stats(db: ScriptDB, target: Target, as_json: bool, out: TextIO) -> None:
+    found = stats.for_item(db, target.kind, target.item_id)
+    if as_json:
+        print(json.dumps({"id": target.item_id, "kind": target.kind,
+                          "name": target.name, **stats.as_dict(found)}), file=out)
+        return
+    said = stats.facts(found)
+    if not said:
+        print("No finished runs yet.", file=out)
+    for key, value in said:
+        print(f"{key}: {value}", file=out)
+
+
 def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
     """add / edit / remove / preset / history. Raises ManageError."""
     command = args.command
     if command == "history":
         kind = PIPELINE if args.pipeline else SCRIPT
         target = _find(db, kind, args.ref) if args.ref else None
+        if args.stats:
+            if target is None:
+                raise manage.ManageError(
+                    "--stats needs a script, or a pipeline with --pipeline.")
+            _print_stats(db, target, args.json, out)
+            return EXIT_OK
         rows = manage.history(db, target, max(1, args.limit))
         failures = db.run_failures([r[0] for r in rows])
         if args.json:

@@ -1538,6 +1538,135 @@ def check_time_left(app):
           "none with 2 successful runs; gone after Stop")
 
 
+def check_run_stats(app):
+    """A script's and a pipeline's figures, in the History dialog opened from
+    the row's menu (normal, compact, maximised) and, maximised, in the pane's
+    facts and History tab; no line without finished runs or after Clear."""
+    import sys as _sys
+    import tempfile
+    from datetime import datetime, timedelta
+
+    from ryos import cardmenu, detail
+    from ryos.db import RUN_PIPELINE, RUN_SCRIPT, RUN_STEP, ScriptDB
+
+    script_line = ("Success rate 75%, 6 of 8 finished runs  \u00b7  "
+                   "Usual time 11s, lately 20% slower")
+    script_facts = [("Success rate", "75%, 6 of 8 finished runs"),
+                    ("Usual time", "11s, lately 20% slower")]
+    pipeline_line = ("Success rate 50%, 2 of 4 finished runs  \u00b7  "
+                     "Fails most step 2 build, 3 times")
+    pipeline_facts = [("Success rate", "50%, 2 of 4 finished runs"),
+                      ("Fails most", "step 2 build, 3 times")]
+    start = datetime(2026, 1, 1, 10, 0, 0)
+
+    def run_in(mode, **window):
+        tmp = Path(tempfile.mkdtemp())
+        db = ScriptDB(tmp / "stats.db")
+        db.create_group("G")
+        sid = db.add("figures", str(tmp / "f.py"), "", _sys.executable, "G")
+        never = db.add("never", str(tmp / "n.py"), "", _sys.executable, "G")
+        pid = db.create_pipeline("ship", "G")
+
+        def record(kind, minute, status, seconds=1, name="x", **ids):
+            began = start + timedelta(minutes=minute)
+            db.record_run(kind, name=name, started_at=began,
+                          finished_at=began + timedelta(seconds=seconds),
+                          status=status, **ids)
+
+        for minute, seconds in enumerate((1, 1, 10, 10, 10, 12, 12, 12)):
+            record(RUN_SCRIPT, minute, "error" if minute < 2 else "ok", seconds,
+                   script_id=sid)
+        for minute, status in enumerate(("ok", "ok", "error", "error")):
+            record(RUN_PIPELINE, minute, status, pipeline_id=pid)
+        for minute in (1, 2, 3):
+            record(RUN_STEP, minute, "error", name="build", pipeline_id=pid,
+                   step_index=2)
+        win = _open_window(app, db, **window)
+        dialogs: list = []
+        win.run_dialog = dialogs.append
+
+        def settle():
+            for _ in range(3):
+                app.processEvents()
+
+        def history_of(kind, item_id):
+            dialogs.clear()
+            win.on_card_menu(kind, item_id, cardmenu.HISTORY)
+            return dialogs[-1]
+
+        def pane_figures():
+            grid = win.detail.facts
+            said = {}
+            for i in range(0, grid.count(), 2):
+                key = grid.itemAt(i).widget().text()
+                said[key] = grid.itemAt(i + 1).widget().full_text()
+            return [(k, v) for k, v in said.items()
+                    if k in ("Success rate", "Usual time", "Fails most")]
+
+        def check_pane_forgot(path):
+            if pane_figures() or win.detail.last_title.text() != detail.NOT_RUN:
+                PROBLEMS.append(f"run stats ({mode}): after Clear from {path} the pane "
+                                f"says {pane_figures()} and "
+                                f"{win.detail.last_title.text()!r}")
+
+        items = (("script", sid, script_line, script_facts),
+                 ("pipeline", pid, pipeline_line, pipeline_facts),
+                 ("script", never, "", []))
+        for kind, item_id, line, pairs in items:
+            dlg = history_of(kind, item_id)
+            shown = dlg.stats.isVisibleTo(dlg)
+            if dlg.stats.full_text() != line or shown != bool(line):
+                PROBLEMS.append(f"run stats ({mode}): the {kind} dialog reads "
+                                f"{dlg.stats.full_text()!r} (shown {shown})")
+            if (dlg.stats.accessibleName() != "Statistics"
+                    or dlg.stats.accessibleDescription() != line):
+                PROBLEMS.append(f"run stats ({mode}): the {kind} line is not named "
+                                f"for a screen reader")
+            if not window.get("workspace"):
+                continue
+            win.select_item(kind, item_id)
+            win.detail.show_tab(detail.TABS[0])
+            settle()
+            if pane_figures() != pairs:
+                PROBLEMS.append(f"run stats ({mode}): the {kind} pane says "
+                                f"{pane_figures()}")
+            win.detail.show_tab(detail.HISTORY_TAB)
+            settle()
+            view = win.detail.history_view
+            if view.stats.full_text() != line or view.stats.isHidden() == bool(line):
+                PROBLEMS.append(f"run stats ({mode}): the {kind} History tab reads "
+                                f"{view.stats.full_text()!r}")
+        dlg = history_of("script", sid)
+        dlg.clear()
+        if dlg.stats.isVisibleTo(dlg) or dlg.stats.full_text():
+            PROBLEMS.append(f"run stats ({mode}): the line stayed after Clear")
+        if window.get("workspace"):
+            win.select_item("pipeline", pid)
+            win.detail.show_tab(detail.HISTORY_TAB)
+            settle()
+            win.detail.history_view.clear()
+            win.detail.show_tab(detail.TABS[0])
+            settle()
+            check_pane_forgot("the History tab")
+            record(RUN_SCRIPT, 30, "ok", script_id=sid)
+            win.select_item("script", sid)
+            settle()
+            if not pane_figures():
+                PROBLEMS.append(f"run stats ({mode}): no figures to clear")
+            win.run_dialog = lambda opened: opened.clear()
+            win.on_card_menu("script", sid, cardmenu.HISTORY)
+            settle()
+            check_pane_forgot("the History dialog")
+        _close_window(app, win)
+
+    run_in("normal")
+    run_in("compact", compact=True)
+    run_in("maximised", workspace=True)
+    print("  [ok] run statistics: success rate, usual time and failing step in the "
+          "History dialog (normal, compact, maximised), the detail pane and its "
+          "History tab; no line without runs or after Clear")
+
+
 def check_small_dialogs(app):
     """The seven remaining dialogs, success and refusal paths, on a real DB.
 
@@ -9283,6 +9412,7 @@ def main() -> int:
     check_jobs_run(app)
     check_running_section(app)
     check_time_left(app)
+    check_run_stats(app)
     check_launcher_leaves_running(app)
     check_parallel_step_output(app)
     check_small_dialogs(app)

@@ -17,10 +17,8 @@ ENOUGH = 3
 _SEP = "  ·  "
 
 
-def usual_seconds(rows) -> float | None:
-    """Median duration of the newest SAMPLE successful rows, or None when
-    fewer than ENOUGH usable ones exist."""
-    durations: list[float] = []
+def durations(rows, limit: int) -> list[float]:
+    found: list[float] = []
     for row in rows:
         if row[7] != "ok":
             continue
@@ -33,12 +31,19 @@ def usual_seconds(rows) -> float | None:
             continue
         if secs < 0:
             continue
-        durations.append(secs)
-        if len(durations) == SAMPLE:
+        found.append(secs)
+        if len(found) == limit:
             break
-    if len(durations) < ENOUGH:
+    return found
+
+
+def usual_seconds(rows) -> float | None:
+    """Median duration of the newest SAMPLE successful rows, or None when
+    fewer than ENOUGH usable ones exist."""
+    newest = durations(rows, SAMPLE)
+    if len(newest) < ENOUGH:
         return None
-    return statistics.median(durations)
+    return statistics.median(newest)
 
 
 def for_item(db, kind: str, item_id: int) -> float | None:

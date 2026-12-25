@@ -11844,3 +11844,139 @@ class TestTimeLeft(unittest.TestCase):
         self.assertEqual(estimate.for_item(db, "pipeline", pid), 40)
         other = db.add("o", "/o.py", "", "", "G")
         self.assertIsNone(estimate.for_item(db, "script", other))
+
+
+from ryos import stats  # noqa: E402
+
+
+class TestRunStats(unittest.TestCase):
+    BASE = datetime.datetime(2026, 10, 5, 10, 0, 0)
+
+    def _record(self, db, kind, minute, status, seconds=1, **ids):
+        start = self.BASE + datetime.timedelta(minutes=minute)
+        db.record_run(kind, name=ids.pop("name", "x"), started_at=start,
+                      finished_at=start + datetime.timedelta(seconds=seconds),
+                      status=status, exit_code=None, **ids)
+
+    def _row(self, status, seconds, minute=0, step=None, script=5, name="s"):
+        start = self.BASE + datetime.timedelta(minutes=minute)
+        end = start + datetime.timedelta(seconds=seconds)
+        return (1, script, None, "script", name, start.isoformat(),
+                end.isoformat(), status, 0, step, "manual")
+
+    def _oks(self, *seconds):
+        return [self._row("ok", sec) for sec in seconds]
+
+    def test_a_script_counts_its_own_runs_only(self):
+        db = _make_db()
+        sid = db.add("s", "/s.py", "", "", "G")
+        pid = db.create_pipeline("p", "G")
+        older = [("error", 1), ("error", 1), ("stopped", 1), (None, 1)]
+        newer = [("ok", 10), ("ok", 10), ("ok", 10), ("ok", 12), ("ok", 12), ("ok", 12)]
+        for minute, (status, seconds) in enumerate(older + newer):
+            self._record(db, RUN_SCRIPT, minute, status, seconds, script_id=sid)
+        self._record(db, RUN_STEP, 30, "error", script_id=sid, pipeline_id=pid,
+                     step_index=1)
+        found = stats.for_item(db, "script", sid)
+        self.assertEqual((found.runs, found.passed, found.failed, found.stopped),
+                         (10, 6, 2, 1))
+        self.assertEqual(stats.success_percent(found.passed, found.failed), 75)
+        self.assertEqual(found.usual_seconds, 11.0)
+        self.assertEqual(found.trend, stats.Trend("slower", 20))
+        self.assertIsNone(found.fails_most)
+        self.assertEqual(stats.summary_line(found),
+                         "Success rate 75%, 6 of 8 finished runs  \u00b7  "
+                         "Usual time 11s, lately 20% slower")
+
+    def test_a_pipeline_names_the_step_that_fails_most(self):
+        db = _make_db()
+        fetch = db.add("fetch", "/f.py", "", "", "G")
+        build = db.add("build", "/b.py", "", "", "G")
+        pid = db.create_pipeline("p", "G")
+        for minute, status in enumerate(("ok", "ok", "error", "error", "stopped")):
+            self._record(db, RUN_PIPELINE, minute * 10, status, pipeline_id=pid)
+
+        def step(minute, status, index, script, name):
+            self._record(db, RUN_STEP, minute, status, script_id=script,
+                         pipeline_id=pid, step_index=index, name=name)
+
+        for minute in (0, 10, 20, 30):
+            step(minute, "ok", 1, fetch, "fetch")
+        step(40, "error", 1, fetch, "fetch")
+        step(21, "error", 2, build, "build")
+        step(22, "error", 2, build, "build")
+        step(31, "error", 2, build, "build")
+        found = stats.for_item(db, "pipeline", pid)
+        self.assertEqual((found.runs, found.passed, found.failed, found.stopped),
+                         (5, 2, 2, 1))
+        self.assertEqual(stats.facts(found),
+                         [("Success rate", "50%, 2 of 4 finished runs"),
+                          ("Fails most", "step 2 build, 3 times")])
+
+    def test_a_tie_goes_to_the_latest_failure(self):
+        db = _make_db()
+        one = db.add("one", "/1.py", "", "", "G")
+        three = db.add("three", "/3.py", "", "", "G")
+        pid = db.create_pipeline("p", "G")
+        self._record(db, RUN_PIPELINE, 0, "error", pipeline_id=pid)
+        for minute, index, script, name in ((2, 1, one, "one"), (3, 1, one, "one"),
+                                            (1, 3, three, "old name"),
+                                            (4, 3, three, "three")):
+            self._record(db, RUN_STEP, minute, "error", script_id=script,
+                         pipeline_id=pid, step_index=index, name=name)
+        self.assertEqual(stats.for_item(db, "pipeline", pid).fails_most,
+                         stats.StepFailures(3, "three", 2))
+
+    def test_the_trend_limits(self):
+        self.assertIsNone(stats.trend(self._oks(1, 2, 3, 4, 5)))
+        self.assertEqual(stats.trend(self._oks(20, 20, 20, 10, 12, 14, 1000)),
+                         stats.Trend("slower", 67))
+        self.assertEqual(stats.trend(self._oks(8, 8, 8, 10, 10, 10)),
+                         stats.Trend("faster", 20))
+        self.assertEqual(stats.trend(self._oks(.2, .2, .2, .4, .4, .4)),
+                         stats.Trend("steady", None))
+        self.assertEqual(stats.trend(self._oks(105, 105, 105, 100, 100, 100)),
+                         stats.Trend("steady", None))
+        self.assertEqual(stats.trend(self._oks(5, 5, 5, 0, 0, 0)),
+                         stats.Trend("slower", None))
+        self.assertEqual(stats.trend(self._oks(0, 0, 0, 5, 5, 5)),
+                         stats.Trend("faster", None))
+        self.assertIn(("Usual time", "2s, lately slower"),
+                      stats.facts(stats.compute(self._oks(5, 5, 5, 0, 0, 0))))
+        self.assertIn(("Usual time", "10s, steady"),
+                      stats.facts(stats.compute(self._oks(10, 10, 10, 10, 10, 10))))
+        self.assertIn(("Usual time", "10s"),
+                      stats.facts(stats.compute(self._oks(10, 10, 10))))
+
+    def test_the_percent_and_nothing_finished(self):
+        for passed, failed, want in ((199, 1, 99), (1, 199, 1), (0, 3, 0),
+                                     (3, 0, 100), (2, 1, 67), (1, 7, 13),
+                                     (0, 0, None)):
+            with self.subTest(passed=passed, failed=failed):
+                self.assertEqual(stats.success_percent(passed, failed), want)
+        stopped = [self._row("stopped", 1), self._row(None, 1)]
+        found = stats.compute(stopped, [self._row("error", 1, step=1)])
+        self.assertEqual((stats.facts(found), stats.summary_line(found),
+                          found.fails_most), ([], "", None))
+        self.assertEqual(stats.facts(stats.compute(self._oks(1))),
+                         [("Success rate", "100%, 1 of 1 finished run")])
+        once = stats.compute([self._row("error", 1)],
+                             [self._row("error", 1, name="build")])
+        self.assertIn(("Fails most", "build, once"), stats.facts(once))
+
+    def test_a_right_to_left_step_name_keeps_the_count_after_it(self):
+        name = "\u0628\u0646\u0627\u0621"
+        found = stats.compute([self._row("error", 1)],
+                              [self._row("error", 1, step=2, name=name)])
+        self.assertIn(("Fails most", f"step 2 {name}\u200e, once"), stats.facts(found))
+        self.assertEqual(found.fails_most.name, name)
+
+    def test_steps_older_than_the_counted_runs_are_left_out(self):
+        runs = [self._row("ok", 1, minute=m) for m in range(300, 100, -1)]
+        old = self._row("error", 1, minute=100, step=1, name="old")
+        self.assertIsNone(stats.compute(runs, [old]).fails_most)
+        first = self._row("error", 1, minute=101, step=2, name="first")
+        self.assertEqual(stats.compute(runs, [first, old]).fails_most,
+                         stats.StepFailures(2, "first", 1))
+        self.assertEqual(stats.compute(runs[:199], [old]).fails_most,
+                         stats.StepFailures(1, "old", 1))

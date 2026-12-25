@@ -67,6 +67,7 @@ class DetailPane(QWidget):
                  can_open_output: Callable[[str, int], bool] | None = None,
                  open_output: Callable[[str, int], None] | None = None,
                  running_job: Callable[[str, int], object | None] | None = None,
+                 stats_facts: Callable[[str, int], list] | None = None,
                  parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("detailPane")
@@ -81,6 +82,7 @@ class DetailPane(QWidget):
         self._can_open_output = can_open_output or (lambda _k, _i: False)
         self._open_output = open_output or (lambda _k, _i: None)
         self._running_job = running_job or (lambda _k, _i: None)
+        self._stats_facts = stats_facts or (lambda _k, _i: [])
         self.history_view = None
         self.card = None
         self.kind: str | None = None
@@ -359,9 +361,9 @@ class DetailPane(QWidget):
         self.star.style().polish(self.star)
         self.sub.setText(detail.subtitle(self.kind, self.rec, len(self._steps)))
         self._fill_live()
-        self._fill_facts(detail.pipeline_facts(self.rec)
-                         if self.kind == cardmenu.PIPELINE
-                         else detail.script_facts(self.rec))
+        facts = (detail.pipeline_facts(self.rec) if self.kind == cardmenu.PIPELINE
+                 else detail.script_facts(self.rec))
+        self._fill_facts(facts + self._stats_facts(self.kind, self._item_id()))
         # A run just finished, most likely: the History tab shows it too,
         # the last-run box says how it went, and a step's card its outcome.
         if self.history_view is not None and self.current_tab() == detail.HISTORY_TAB:

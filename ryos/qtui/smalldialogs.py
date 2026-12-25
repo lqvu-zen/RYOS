@@ -21,15 +21,15 @@ from __future__ import annotations
 import json
 from typing import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
                                QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QRadioButton,
                                QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import history, scheduleform, scriptform
-from .widgets import button_row
+from .. import history, scheduleform, scriptform, stats
+from .widgets import ElidedLabel, button_row
 from ..grouping import validate_group_name
 from ..scheduling import DAILY, INTERVAL, WEEKLY, next_occurrence, normalize_spec
 
@@ -407,6 +407,8 @@ class RunHistoryView(QWidget):
     line up. In a dialog of its own, or the maximised pane's History tab.
     """
 
+    cleared = Signal()
+
     def __init__(self, parent: QWidget | None = None, *, db,
                  script_id: int | None = None, pipeline_id: int | None = None,
                  limit: int = 200, place_clear: bool = True):
@@ -421,6 +423,10 @@ class RunHistoryView(QWidget):
         self.summary = QLabel("")
         self.summary.setObjectName("cardPath")
         col.addWidget(self.summary)
+        self.stats = ElidedLabel("")
+        self.stats.setObjectName("cardPath")
+        self.stats.setAccessibleName("Statistics")
+        col.addWidget(self.stats)
         self.table = QPlainTextEdit()
         self.table.setObjectName("output")
         self.table.setReadOnly(True)
@@ -448,9 +454,22 @@ class RunHistoryView(QWidget):
     def reload(self) -> None:
         rows = self.rows()
         self.summary.setText(history.summarize(rows))
+        self._fill_stats()
         lines = history.run_lines(rows, self.db.run_failures([r[0] for r in rows]))
         self.table.setPlainText("\n".join(lines) if rows else "No runs recorded yet.")
         self.clear_button.setEnabled(bool(rows))
+
+    def _fill_stats(self) -> None:
+        text = ""
+        if self._pipeline_id is not None:
+            text = stats.summary_line(
+                stats.for_item(self.db, "pipeline", self._pipeline_id))
+        elif self._script_id is not None:
+            text = stats.summary_line(
+                stats.for_item(self.db, "script", self._script_id))
+        self.stats.setText(text)
+        self.stats.setAccessibleDescription(text)
+        self.stats.setVisible(bool(text))
 
     def _confirm_clear(self) -> None:
         """Ask with buttons that name the choice; Keep is the default."""
@@ -470,6 +489,7 @@ class RunHistoryView(QWidget):
         removed = self.db.clear_runs(script_id=self._script_id,
                                      pipeline_id=self._pipeline_id)
         self.reload()
+        self.cleared.emit()
         return removed
 
 
@@ -486,6 +506,7 @@ class RunHistoryDialog(QDialog):
                                    place_clear=False)
         self.db = db
         self.summary, self.table = self.view.summary, self.view.table
+        self.stats = self.view.stats
         self.clear_button = self.view.clear_button
         self.rows, self.reload, self.clear = self.view.rows, self.view.reload, self.view.clear
 
