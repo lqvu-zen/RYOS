@@ -1,6 +1,6 @@
 # RYOS: project status
 
-Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-24 14:25 (UTC+7).
+Kept by the secretary (`/devflow:manage-project`). **This file is the master.** It holds the current picture only; the history up to 2026-12-15 is in `git show e17273e:docs/STATUS.md`. Coding sessions **read** it but don't edit it: plan progress goes in each plan's own Status table. Last updated 2026-12-25 09:38 (UTC+7).
 
 ## Roles
 
@@ -29,9 +29,8 @@ Kept by the secretary (`/devflow:manage-project`). **This file is the master.** 
 ## Where we are (2026-12-24)
 
 - **Releases:** v2.3.1 is the latest (2026-10-14). v2.4.0-rc1 is a pre-release (2026-10-21, `6b9d12e`), the first signed one; Vũ's checklist on it is all ticked.
-- **`main`:** CI green on `166cb4c`; nightly frozen builds green (last 12-23).
-- **`develop`:** 2.4 work now sits on a local `develop` branch, pushed 12-24 (`25b66da`); **its first CI run is red** ([run 51535900460](https://github.com/lqvu-zen/RYOS/actions/runs/51535900460)): only `qt-smoke (ubuntu, offscreen)` failed, the folded output bar is cut off (26 < 48) and its worst-case summary clipped (194 < 209) with normal and compact rows, likely from step 47; pytest, mypy and devflow are green; `.claude/devflow.md` still says commits go straight to `main`.
-- **UI steps 46–49** landed 12-24 on `develop`: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13, `6492402`) landed 12-24: Select All with a search ticks only the rows shown. **50** (remove MCP) is in progress in another tab; then **19** (stats).
+- **`main`:** all 2.4 work is here. `develop` was fast-forwarded into `main` on 12-25 (`a9cae64`) and then deleted; commits go straight to `main` again, as `.claude/devflow.md` says. CI passed on the last code commit (`2d2fd3a`); nightly frozen builds green (last checked 12-23).
+- **UI steps 46–49** landed 12-24: **46** (`4759c1e`), **47** (`6543757`), **48** (`25f6f90`), **49** (`43b2904`, tutorial skill moved back). **44** (SM-13, `6492402`) landed 12-24: Select All with a search ticks only the rows shown. **50** (remove MCP) is in progress in another tab; then **19** (stats).
 - **2.4 up to 12-23:** 30 of 49 steps were done or closed. Landed since 12-15: **18** time left (`d518218`; the retrying-step state not seen) and **45** UI U1, Fusion and 6 px corners (`12755d7`). **33** (the plan as a graph) is still in progress: the refreshed Files lines and lanes, and the two new steps from Vũ's 11-05 answers (split `handle_step_done` before 20; `shell.py` mypy-clean before the lanes), are not in the plan yet, and B and C go parallel only after they land.
 - **UI refresh:** U2 landed in `57ed4b7` (PR #37, 12-11); U1 and U3–U6 are 2.4 steps 45–49 (45 done), brief `docs/plans/release-2.4.0-ui-brief.md` (was `ui-refresh.md`). R6–R12 approved as drafted (12-15).
 - **Known gaps:** self-update has not yet run rc → rc against real GitHub (step 29); `session_smoke` and `swap` treat a path's 8.3 short and long forms as different; the maximised-layout hang (#33, #35) closed as CNR, with logging in place if it returns.
@@ -80,6 +79,7 @@ Issues 29, 30 and 31 closed 2026-10-14 with v2.3.1. #36 closed 2026-11-05 by ste
 
 ## Decision log
 
+- 2026-12-25 09:38: **Back to `main`** (Vũ): all of `develop` is merged into `main` and pushed, unreleased 2.4 work included, and `develop` is deleted, locally and on GitHub. So `/devflow:run-plan`, which needs `develop`, does not run here.
 - 2026-12-24 14:30: **`develop` is pushed to GitHub** (Vũ): the 2.4 work there had no CI run and was only on one PC. No merge to `main` is decided by this.
 - 2026-12-24 14:00: **MCP is dropped in 2.4** (Vũ): not really useful. It is removed before 2.4 ships self-update (step 50, after 44 and before 19), with `RYOS-windows-ai.zip` and `RYOS-agent.zip`; `ryos-cli` stays; step 21 is dropped. This ends the four-zip lineup of 10-08 and the fixed-variant-ID rule for those two.
 - 2026-12-23 22:16: **#34 (create a script from text only) goes after 2.4** (Vũ): not part of 2.4's scope; it waits for the next release plan.
