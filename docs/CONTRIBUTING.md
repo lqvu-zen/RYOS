@@ -127,9 +127,10 @@ uv run --python 3.14 --with cx_Freeze python setup_cxfreeze.py build_exe
 # or double-click build.bat / build_cxfreeze.bat
 ```
 
-Output lands in `dist/cxfreeze/` (`RYOS.exe` plus DLLs). Bump `__version__` in
-`ryos/__init__.py` before tagging a release — `pyproject.toml` reads the
-version from there.
+Output lands in `dist/cxfreeze/` (`RYOS.exe` plus DLLs). Don't bump
+`__version__` in a change; only the release commit changes it, and the
+maintainer chooses the number. `pyproject.toml` reads it from
+`ryos/__init__.py`.
 
 ### The release key
 

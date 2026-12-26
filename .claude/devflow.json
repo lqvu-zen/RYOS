@@ -50,6 +50,7 @@
     "reviewer": "default",
     "planner": "default",
     "tester": "default",
-    "manage-project.readers": "default"
+    "manage-project.readers": "default",
+    "brainstorm.voices": "default"
   }
 }

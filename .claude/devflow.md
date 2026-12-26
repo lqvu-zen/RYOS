@@ -6,7 +6,7 @@ The devflow skills and agents read this file for everything specific to this pro
 
 - **What it is:** RYOS ("Run Your Own Scripts") is a Windows desktop app that manages and runs a user's scripts and pipelines: cards grouped in tabs, a run history, schedules, and a command line (`ryos-cli`). It ships as GitHub releases of two zips (`RYOS-windows`, `RYOS-portable`) that update themselves from signed releases.
 - **Repo:** lqvu-zen/RYOS (main branch: `main`)
-- **Maintainer:** Vũ (lqvu-zen), time zone UTC+7 (inferred, please check). They decide, name versions, sign releases, use each release candidate and run the manual checks.
+- **Maintainer:** Vũ (lqvu-zen), time zone UTC+7. They decide, name versions, sign releases, use each release candidate and run the manual checks.
 - **Languages and stack:** Python >= 3.10 (frozen builds use 3.14), PySide6 (Qt), SQLite, cx_Freeze, uv
 
 ## Where things live
@@ -41,7 +41,7 @@ The devflow skills and agents read this file for everything specific to this pro
 - **Don't touch the version.** `__version__` changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit made by the `release` skill, never per change, never `-dev`. The maintainer chooses the number.
 - **No code comments** in new or changed code (`CLAUDE.md`, Code Style). Names, structure and tests carry the intent; why-it-exists notes belong in `docs/` and the commit message. CI fails any new comment line under `ryos/`.
 - **Every escaped bug adds its check.** One line in `docs/BEHAVIOUR.md` § Escapes: "#NN (vX.Y.Z): should have been caught by <check>; added <test / map entry / release_check case>".
-- **Commits go straight to `main` and are pushed.** After each gated commit (reviewer's `READY TO COMMIT`, the maintainer's yes), push to `origin/main`. There is no `develop` branch, so `/devflow:run-plan` does not run here; continue the plan one step per tab with `/devflow:next-step`. Never force-push; never create tags or releases without the maintainer. Settles `.claude/devflow.md` Standing rules: "Push to `origin/main` after each gated commit; never force-push, and never create tags or releases without the maintainer."
+- **Commits go straight to `main` and are pushed.** After each gated commit (reviewer's `READY TO COMMIT`, the maintainer's yes), push to `origin/main`. There is no `develop` branch, so `/devflow:run-plan` does not run here; continue the plan one step per tab with `/devflow:next-step`. Never force-push; never create tags or releases without the maintainer.
 
 ## Verify
 
@@ -54,7 +54,7 @@ uvx mypy
 QT_QPA_PLATFORM=offscreen uv run --no-project --with PySide6 python tests/qt_smoke.py
 ```
 
-Also, for changes that reach start-up, runs or the window (not re-run now): `uv run python tests/launch_smoke.py` and `QT_QPA_PLATFORM=offscreen uv run python tests/session_smoke.py`. For changes to the data layer, `uv run python tests/real_data_smoke.py` (copies the real data; counts only).
+Also, for changes that reach start-up, runs or the window: `uv run python tests/launch_smoke.py` and `QT_QPA_PLATFORM=offscreen uv run python tests/session_smoke.py`. For changes to the data layer, `uv run python tests/real_data_smoke.py` (copies the real data; counts only).
 
 ## Edit bounds
 
@@ -72,6 +72,15 @@ The implementer runs on the board's `implementer.escalate` model, Opus at medium
 - Screenshots: `uv run python .claude/skills/run-ryos/driver.py` renders the real window off screen (`WA_DontShowOnScreen`) on a throwaway folder with the repo's `samples/`, and saves PNGs under `.claude/skills/run-ryos/screenshots/`. Smokes take `--visible` to show a window on the second screen only.
 - `RYOS_NO_TOASTS=1` and `RYOS_NO_REGISTRY=1` (set by `.claude/settings.json`) turn off Windows toasts and run-at-login writes. Use `QT_QPA_PLATFORM=offscreen` otherwise.
 - Never against the real data in `%APPDATA%\RYOS` or `%LOCALAPPDATA%\RYOS`. Never open a window on the maintainer's first screen.
+
+## Project skills
+
+- **Locate:** none
+- **Design:** none
+- **Implement:** none
+- **Review:** none (`devflow-ui:review-ui` when the maintainer asks for a UI review)
+- **Test:** none
+- **Release:** none (the maintainer runs `ryos-tutorial-generator` by hand; the model can't invoke it)
 
 ## Design system
 
