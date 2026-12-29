@@ -29,7 +29,7 @@ Both downloads at once, as a release needs them: `uv run --python 3.14 --with cx
 
 To check a build starts without touching your own data: `uv run python tests/launch_smoke.py --exe dist/cxfreeze/RYOS.exe` (a throwaway data folder, no registry writes, no toasts, no window; `--visible` shows it on a second screen). It then runs the command line in the same folder -- `ryos-cli.exe` beside a built `RYOS.exe`, which must be there, or `python -m ryos` -- with `--version`, `list` and a real `run`, and checks `mcp` refuses with 125.
 
-The release gate, after `build_release.py`: `uv run python tests/release_check.py` checks both zips in `dist/` on throwaway data (launch smokes, the CLI's management commands, `mcp` refused with 125, `session_smoke` in both layouts, an upgrade from a fixture database of every past release in `tests/fixtures/db/`, the newer-database guard, that each exe names HEAD's commit, and self-update: a copy of the frozen build, marked `TEST_UPDATES` with the RFC 8032 test key, updates from a signed release served on 127.0.0.1 and rolls back, refusing an unsigned or wrongly signed release and keeping the old build whole when its helper is killed mid-swap or a file is held open; the source refuses, and the shipped builds ignore the test source) and ends `RELEASE CHECK PASSED` or exits 1. The release skill (`/devflow-release:release`) runs it before a release candidate and again before promotion; `tests/fixtures/db/make_fixtures.py vX.Y.Z` adds a fixture when a release brings a new schema.
+The release gate, after `build_release.py`: `uv run python tests/release_check.py` checks both zips in `dist/` on throwaway data (launch smokes, the CLI's management commands, `mcp` refused with 125, `session_smoke` in both layouts, an upgrade from a fixture database of every past release in `tests/fixtures/db/`, the newer-database guard, that each exe names HEAD's commit, and self-update: a copy of the frozen build, marked `TEST_UPDATES` with the RFC 8032 test key, updates from a signed release served on 127.0.0.1 and rolls back, refusing an unsigned or wrongly signed release and keeping the old build whole when its helper is killed mid-swap or a file is held open; the source refuses, and the shipped builds ignore the test source) and ends `RELEASE CHECK PASSED` or exits 1. A release runs it on the signed build before publishing; `tests/fixtures/db/make_fixtures.py vX.Y.Z` adds a fixture when a release brings a new schema.
 
 To check the Qt app against your own data without changing it: `uv run python tests/real_data_smoke.py` (copies `%APPDATA%\RYOS` to a throwaway folder, opens every dialog and editor on the copy, prints counts only, and checks the real folder is unchanged; `--visible` as above; `--db PATH` opens a copy of another database file instead, e.g. an older backup, to check an upgrade).
 
@@ -59,7 +59,7 @@ MCP was removed in 2.4: `ryos-cli mcp` and `ryos-cli expose` exit 125 saying so 
 
 ## Versions
 
-`__version__` in `ryos/__init__.py` (and `version=` in `setup_cxfreeze.py`) changes **only when the release skill (`/devflow-release:release`) cuts a release candidate or a release**. A feature or fix commit, or a PR, never bumps it: between releases the tree holds the last published version, or `X.Y.Z-rcN` while that release candidate is being tested. `-rcN` appears only on the candidate commit the release skill makes (`setup_cxfreeze.py` then says `X.Y.Z`: the Windows version resource takes numbers only); never `-dev`. (PR #14 bumped it to 2.0.1 on its own; no 2.0.1 was ever released.)
+`__version__` in `ryos/__init__.py` (and `version=` in `setup_cxfreeze.py`) changes **only in the `Release X.Y.Z` commit of a release**. A feature or fix commit, or a PR, never bumps it: between releases the tree holds the last published version. There are no release candidates (since 2026-12-29), so never `-rcN` or `-dev`; release by hand as **Release** in `.claude/devflow.md` says, not with `/devflow-release:release`, which always cuts a candidate. (PR #14 bumped it to 2.0.1 on its own; no 2.0.1 was ever released.)
 
 The maintainer chooses the version number. Before a release, ask for it and wait for the answer — even if one was suggested earlier, a bare "release" or "go ahead" doesn't pick it.
 
@@ -148,10 +148,10 @@ Execution runs in a `threading.Thread`; output is fed through a `queue.Queue` an
 
 This project uses the devflow plugin. Its profile is `.claude/devflow.md` (architecture rules, verify commands, edit bounds, release); its guard config is `.claude/devflow.json`.
 
-- New capability or improvement: `/devflow:add-feature`. Bug or red CI: `/devflow:fix-bug`. Shipping: `/devflow-release:release` with the `devflow-release` plugin, else by hand as **Release** in the profile says. Status, issues, plans and decisions: `/devflow:manage-project`. Continue the plan: `/devflow:next-step`.
+- New capability or improvement: `/devflow:add-feature`. Bug or red CI: `/devflow:fix-bug`. Shipping: by hand as **Release** in the profile says (no release candidates, so not `/devflow-release:release`). Status, issues, plans and decisions: `/devflow:manage-project`. Continue the plan: `/devflow:next-step`.
 - What must keep working, on every surface, with the test guarding each: `docs/BEHAVIOUR.md`. Read an area's rows before changing it; a fix updates its entry and test, a new behaviour adds one.
 - Project status: `docs/STATUS.md`, kept by the project manager. Plans: `docs/plans/`, one fresh coding session per step; claim the step first. Both are local only (gitignored).
-- The version changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit.
+- The version changes only in a `Release X.Y.Z` commit.
 - Where another rule in this file meets one of devflow's, **Architecture rules** in `.claude/devflow.md` says which applies.
 - **The escape rule.** Every bug found after a release gets one line in `docs/BEHAVIOUR.md` § Escapes, and its fix adds the check that would have caught it.
 
