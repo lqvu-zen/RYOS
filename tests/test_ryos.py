@@ -29,7 +29,7 @@ from ryos import quickrun_index  # noqa: E402
 from ryos import quickrun as qr_mod  # noqa: E402
 from ryos import quickrun_actions as qra  # noqa: E402
 from ryos import schedule_runner  # noqa: E402
-from ryos import cardmenu, failurepatterns, grouping, themes  # noqa: E402
+from ryos import cardmenu, failurepatterns, grouping, pipelineparams, themes  # noqa: E402
 from ryos.jobs import RETRYING, RUNNING, live_statuses  # noqa: E402
 from ryos import selection  # noqa: E402
 from ryos import configio  # noqa: E402
@@ -291,7 +291,7 @@ class TestScriptDBExportImport(unittest.TestCase):
             path = f.name
         self.db.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 7)
+        self.assertEqual(data["version"], 8)
         self.assertIn("exported_at", data)
         self.assertEqual(len(data["scripts"]), 2)
         names = [s["name"] for s in data["scripts"]]
@@ -4098,7 +4098,7 @@ class TestExportImportFidelity(unittest.TestCase):
         path = self._tmp_json()
         src.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 7)
+        self.assertEqual(data["version"], 8)
 
     def test_payload_carries_the_new_step_fields(self):
         src, _pid = self._populated_db()
@@ -5325,6 +5325,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
         "list_runs": 11,
         "list_schedules": 11,
         "list_groups_with_meta": 2,
+        "pipeline_params": 2,
     }
 
     @classmethod
@@ -5334,6 +5335,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
         cls.sid = cls.db.add("s", "/s.py", "--p", "python", "G")
         cls.pid = cls.db.create_pipeline("P", "G")
         cls.db.add_pipeline_step(cls.pid, cls.sid)
+        cls.db.set_pipeline_params(cls.pid, [("TARGET", "staging")])
         cls.db.replace_param_presets(cls.sid, [("fast", "--fast")])
         cls.db.record_run(RUN_SCRIPT, name="s", script_id=cls.sid,
                           started_at=datetime.datetime.now(), status="ok")
@@ -5350,6 +5352,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
             "list_runs": lambda: self.db.list_runs(script_id=self.sid),
             "list_schedules": lambda: self.db.list_schedules(script_id=self.sid),
             "list_groups_with_meta": lambda: self.db.list_groups_with_meta(),
+            "pipeline_params": lambda: self.db.pipeline_params(self.pid),
         }
         return calls[name]()
 
@@ -12167,7 +12170,7 @@ class TestRunOutputStorage(unittest.TestCase):
                 ScriptDB(copy)
                 with closing(sqlite3.connect(copy)) as conn:
                     self.assertEqual(
-                        conn.execute("PRAGMA user_version").fetchone(), (12,))
+                        conn.execute("PRAGMA user_version").fetchone(), (13,))
                     self.assertEqual(conn.execute(
                         "SELECT COUNT(*) FROM runs WHERE output_key IS NOT NULL").fetchone(),
                         (0,))
@@ -12264,6 +12267,282 @@ class TestRunOutputStorage(unittest.TestCase):
 
     def test_a_missing_folder_is_nothing_to_tidy(self):
         self.assertEqual(runoutput.sweep(self.tmp / "none", set(), self.now), 0)
+
+
+class TestPipelineParamRules(unittest.TestCase):
+    PARAMS = [("TARGET", "staging"), ("Note", "")]
+
+    def test_the_box_reads_and_writes_the_same_list(self):
+        text = "TARGET=staging\n\n  Note =\nURL=https://x/?a=b"
+        params, problem = pipelineparams.parse_text(text)
+        self.assertIsNone(problem)
+        self.assertEqual(params, [("TARGET", "staging"), ("Note", ""),
+                                  ("URL", "https://x/?a=b")])
+        self.assertEqual(pipelineparams.format_text(params),
+                         "TARGET=staging\nNote=\nURL=https://x/?a=b")
+        self.assertEqual(pipelineparams.parse_text(""), ([], None))
+
+    def test_a_bad_line_is_named_never_skipped(self):
+        for bad in ("no equals", "=x", "# note=1", "1A=x", "A B=x", "A-B=x",
+                    "Path=x", "comspec=x", "ok=again", "N" * 65 + "=x", "A=\0"):
+            with self.subTest(line=bad):
+                params, problem = pipelineparams.parse_text(f"\nOK=1\n{bad}\nLATER=2")
+                self.assertEqual(params, [])
+                self.assertEqual(problem.line, 3)
+                self.assertTrue(problem.message.startswith("Line 3: "), problem.message)
+
+    def test_names(self):
+        for good in ("A", "_", "a1_B", "N" * 64, "PATHS"):
+            self.assertIsNone(pipelineparams.name_problem(good), good)
+        for bad in ("", "1a", "a b", "a=b", "N" * 65, "\u00e9", "A\n",
+                    "PATH", "pathext", "SystemRoot", "ComSpec", "windir"):
+            self.assertIsNotNone(pipelineparams.name_problem(bad), bad)
+
+    def test_defaults_alone(self):
+        for given in (None, {}):
+            self.assertEqual(pipelineparams.resolve(self.PARAMS, given),
+                             ({"TARGET": "staging", "Note": ""}, None))
+        self.assertEqual(pipelineparams.resolve([], None), ({}, None))
+
+    def test_a_given_value_wins_whatever_its_case(self):
+        self.assertEqual(pipelineparams.resolve(self.PARAMS, {"target": "live", "NOTE": "hi"}),
+                         ({"TARGET": "live", "Note": "hi"}, None))
+        self.assertEqual(pipelineparams.resolve(self.PARAMS, {"TARGET": ""}),
+                         ({"TARGET": "", "Note": ""}, None))
+
+    def test_an_unknown_name_is_refused_with_the_ones_there_are(self):
+        values, problem = pipelineparams.resolve(self.PARAMS, {"TRAGET": "live"})
+        self.assertEqual(values, {})
+        self.assertEqual(problem, "There is no parameter 'TRAGET'. "
+                                  "This pipeline has: TARGET, Note.")
+        self.assertIn("has: none", pipelineparams.resolve([], {"A": "1"})[1])
+
+    def test_assignments(self):
+        parse = pipelineparams.parse_assignments
+        self.assertEqual(parse([]), ({}, None))
+        self.assertEqual(parse(["A=1=2", "B="]), ({"A": "1=2", "B": ""}, None))
+        self.assertEqual(parse(["A=1", "a=2", "A=3"]), ({"A": "3"}, None))
+        for bad in ("A", "=1", ""):
+            self.assertEqual(parse(["B=1", bad])[0], {})
+            self.assertIn("NAME=VALUE", parse(["B=1", bad])[1])
+
+    def test_it_asks_only_with_parameters_and_a_step(self):
+        self.assertTrue(pipelineparams.should_ask(self.PARAMS, [("step",)]))
+        self.assertFalse(pipelineparams.should_ask(self.PARAMS, []))
+        self.assertFalse(pipelineparams.should_ask([], [("step",)]))
+
+    def test_an_import_keeps_only_what_the_editor_could_show(self):
+        raw = [{"name": "A", "default": " 1 "}, {"name": "a", "default": "2"},
+               {"name": "B"}, {"name": "PATH", "default": "x"},
+               {"name": "C", "default": "x\ny"}, {"name": "D", "default": "\0"},
+               {"name": "E", "default": 5}, {"name": None}, "F=1", None]
+        self.assertEqual(pipelineparams.clean(raw), [("A", "1"), ("B", "")])
+        for junk in (None, "A=1", {"name": "A"}, 7):
+            self.assertEqual(pipelineparams.clean(junk), [])
+
+
+class TestPipelineParamStorage(unittest.TestCase):
+    PARAMS = [("ZED", "1"), ("Alpha", ""), ("MID", "\u65e5\u672c")]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.db.create_group("H")
+        self.sid = self.db.add("S", "/s.py", "", "", "G")
+        self.pid = self.db.create_pipeline("P", "G")
+        self.db.add_pipeline_step(self.pid, self.sid)
+        self.db.set_pipeline_params(self.pid, self.PARAMS)
+        self.other = self.db.create_pipeline("Other", "H")
+        self.db.set_pipeline_params(self.other, [("KEEP", "me")])
+
+    def rows(self, db=None):
+        with (db or self.db)._connect() as conn:
+            return conn.execute("SELECT COUNT(*) FROM pipeline_params").fetchone()[0]
+
+    def test_kept_in_order_and_replaced(self):
+        self.assertEqual(self.db.pipeline_params(self.pid), self.PARAMS)
+        self.db.set_pipeline_params(self.pid, [("ONE", "x")])
+        self.assertEqual(self.db.pipeline_params(self.pid), [("ONE", "x")])
+        self.db.set_pipeline_params(self.pid, [])
+        self.assertEqual(self.db.pipeline_params(self.pid), [])
+        self.assertEqual(self.db.pipeline_params(self.other), [("KEEP", "me")])
+
+    def test_the_migration_adds_an_empty_table_and_is_safe_twice(self):
+        from contextlib import closing
+        from ryos.db import _migrate_pipeline_params
+        with closing(sqlite3.connect(":memory:")) as conn:
+            _migrate_pipeline_params(conn)
+            _migrate_pipeline_params(conn)
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(pipeline_params)")],
+                             ["id", "pipeline_id", "name", "default_value", "sort_order"])
+            self.assertEqual(conn.execute("SELECT * FROM pipeline_params").fetchall(), [])
+
+    def test_every_fixture_upgrades_with_no_parameters(self):
+        fixtures = sorted(FIXTURE_DBS.glob("*.db"))
+        self.assertTrue(fixtures)
+        for fixture in fixtures:
+            with self.subTest(fixture=fixture.name):
+                copy = self.tmp / fixture.name
+                shutil.copyfile(fixture, copy)
+                self.assertEqual(self.rows(ScriptDB(copy)), 0)
+
+    def test_deleting_a_pipeline_takes_its_parameters(self):
+        self.db.delete_pipeline(self.pid)
+        self.assertEqual(self.rows(), 1)
+        self.assertEqual(self.db.pipeline_params(self.other), [("KEEP", "me")])
+
+    def test_what_keeps_a_pipeline_keeps_its_parameters(self):
+        self.db.delete_group("G")
+        self.db.delete_all()
+        self.assertEqual(self.db.pipeline_params(self.pid), self.PARAMS)
+
+    def test_clone_and_copy_carry_them(self):
+        self.db.clone_group("G", "G2")
+        copies = {
+            "clone": self.db.clone_pipeline(self.pid),
+            "copy": cardmenu.copy_to_group(self.db, cardmenu.PIPELINE, self.pid, "H"),
+            "clone group": self.db.list_pipelines("G2")[0][0],
+        }
+        for how, new_id in copies.items():
+            with self.subTest(how=how):
+                self.assertNotEqual(new_id, self.pid)
+                self.assertEqual(self.db.pipeline_params(new_id), self.PARAMS)
+        self.db.set_pipeline_params(copies["clone"], [])
+        self.assertEqual(self.db.pipeline_params(self.pid), self.PARAMS)
+
+    def exported(self):
+        path = self.tmp / "out.json"
+        self.db.export_to_file(str(path))
+        return path
+
+    def test_a_round_trip_keeps_them_in_order(self):
+        dst = _make_db()
+        dst.import_from_file(str(self.exported()))
+        self.assertEqual(dst.pipeline_params(dst.list_pipelines("G")[0][0]), self.PARAMS)
+        self.assertEqual(dst.pipeline_params(dst.list_pipelines("H")[0][0]), [("KEEP", "me")])
+
+    def test_import_replace_leaves_no_old_rows(self):
+        path = self.exported()
+        self.db.import_from_file(str(path), replace=True)
+        self.assertEqual(self.rows(), len(self.PARAMS) + 1)
+        new_id = self.db.list_pipelines("G")[0][0]
+        self.assertNotEqual(new_id, self.pid)
+        self.assertEqual(self.db.pipeline_params(new_id), self.PARAMS)
+
+    def _import_with(self, change):
+        data = json.loads(self.exported().read_text(encoding="utf-8"))
+        change(data)
+        path = self.tmp / "in.json"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        dst = _make_db()
+        dst.import_from_file(str(path))
+        return dst.pipeline_params(dst.list_pipelines("G")[0][0])
+
+    def test_an_older_file_imports_with_none(self):
+        def older(data):
+            data["version"] = 7
+            for p in data["pipelines"]:
+                del p["params"]
+        self.assertEqual(self._import_with(older), [])
+
+    def test_hostile_entries_are_dropped(self):
+        def hostile(data):
+            data["pipelines"][0]["params"] = [
+                {"name": "PATH", "default": "C:/evil"}, {"name": "OK", "default": "1"},
+                {"name": "ok", "default": "2"}, {"name": "N", "default": "\0"}, 3]
+        self.assertEqual(self._import_with(hostile), [("OK", "1")])
+
+
+class TestPipelineParamsReachTheSteps(unittest.TestCase):
+    def setUp(self):
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.path = str(Path(__file__).resolve())
+        self.pid = self.db.create_pipeline("P", "G")
+        self.reg = JobRegistry()
+        self.q = _queue.Queue()
+        self.outcomes = []
+        self.launched = []
+        self.ctl = JobController(
+            self.reg, self.q, self.db,
+            on_output=lambda *a: None, on_status=lambda *a: None,
+            on_notify=lambda *a: None, on_started=lambda *a: None,
+            on_finish=lambda *a: None, on_rename=lambda *a: None,
+            launch=self._launch)
+
+    def _launch(self, job, spec, name, sid, token=None):
+        self.launched.append((name, spec.env))
+        self.db.set_pipeline_params(self.pid, [("TARGET", "changed mid-run")])
+        status = self.outcomes.pop(0) if self.outcomes else "ok"
+        self.q.put(("done_tag", job.job_id, sid, status, "ok", "", token))
+
+    def step(self, name, env_vars=None, **policy):
+        sid = self.db.add(name, self.path, "", "python", "G", env_vars=env_vars)
+        step_id = self.db.add_pipeline_step(self.pid, sid)
+        if policy:
+            self.db.set_step_policy(step_id, **policy)
+
+    def plan(self, params=None):
+        return self.ctl.plan_pipeline(self.pid, max_jobs=4, active_group="G",
+                                      candidate_groups=["G"], params=params)
+
+    def run_it(self, params=None):
+        plan = self.plan(params)
+        self.assertTrue(plan.ok, plan.refusal)
+        job = self.ctl.new_job("pipeline", None, self.pid, "P", "G", pipeline_name="P",
+                               pipeline_queue=plan.steps, pipeline_total=len(plan.steps),
+                               param_values=plan.param_values)
+        self.ctl.run_next_pipeline_step(job)
+        self.ctl.pump()
+        return self.launched
+
+    def test_every_step_and_the_retry_get_the_values_fixed_at_start(self):
+        self.step("one", retries=1)
+        self.step("two")
+        self.db.set_pipeline_params(self.pid, [("TARGET", "staging"), ("NOTE", "")])
+        self.outcomes = ["error", "ok", "ok"]
+        got = [(name, env["TARGET"], env["NOTE"])
+               for name, env in self.run_it({"target": "live"})]
+        self.assertEqual(got, [("one", "live", ""), ("one", "live", ""), ("two", "live", "")])
+
+    def test_no_values_given_means_the_defaults(self):
+        self.step("one")
+        self.db.set_pipeline_params(self.pid, [("TARGET", "staging")])
+        self.assertEqual(self.run_it()[0][1]["TARGET"], "staging")
+
+    def test_the_value_wins_over_the_scripts_own_in_any_case(self):
+        self.step("one", env_vars='{"Target": "script", "OWN": "kept"}')
+        self.db.set_pipeline_params(self.pid, [("TARGET", "run")])
+        env = self.run_it()[0][1]
+        self.assertEqual({k: v for k, v in env.items() if k.upper() == "TARGET"},
+                         {"TARGET": "run"})
+        self.assertEqual(env["OWN"], "kept")
+        self.assertIn("PATH", {k.upper() for k in env})
+
+    def test_an_inherited_variable_gives_way_in_any_case(self):
+        spec = build_run_spec(["python", "/s.py"], base_env={"tArGeT": "old", "PATH": "/bin"},
+                              values={"TARGET": "new"})
+        self.assertEqual(spec.env, {"PATH": "/bin", "TARGET": "new"})
+
+    def test_a_pipeline_without_parameters_inherits_as_before(self):
+        self.step("one")
+        self.assertIsNone(self.run_it()[0][1])
+
+    def test_an_unknown_name_is_refused(self):
+        self.step("one")
+        self.db.set_pipeline_params(self.pid, [("TARGET", "staging")])
+        plan = self.plan({"NOPE": "1"})
+        self.assertFalse(plan.ok)
+        self.assertEqual((plan.refusal.title, plan.refusal.severity),
+                         ("Unknown Parameter", "error"))
+        self.assertIn("TARGET", plan.refusal.message)
+
+    def test_an_empty_pipeline_keeps_its_own_refusal(self):
+        self.db.set_pipeline_params(self.pid, [("TARGET", "staging")])
+        self.assertEqual(self.plan({"NOPE": "1"}).refusal.title, "Empty Pipeline")
 
 
 class TestOutputTail(unittest.TestCase):

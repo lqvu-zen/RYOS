@@ -3,7 +3,7 @@ the window.
 
     ryos list [--json]
     ryos run <script> [--preset LABEL | --params="..."] [--timeout S] [--json]
-    ryos pipeline <pipeline> [--timeout S] [--json]
+    ryos pipeline <pipeline> [--param NAME=VALUE]... [--timeout S] [--json]
     ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
     ryos edit <script> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
               [--fail-on REGEX]... [--no-fail-on REGEX]... [--fail-on-common on|off]
@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
-from . import __version__, buildinfo, manage, stats
+from . import __version__, buildinfo, manage, pipelineparams, stats
 from . import history as runhistory
 from . import runoutput
 from .db import SOURCE_CLI, NewerDatabaseError, ScriptDB
@@ -130,6 +130,9 @@ def _parser() -> argparse.ArgumentParser:
 
     pipe = sub.add_parser("pipeline", help="Run a pipeline and wait for it.")
     pipe.add_argument("ref", metavar="PIPELINE")
+    pipe.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
+                      help="Give one of the pipeline's parameters a value for this run "
+                           "(repeatable). The others keep their defaults.")
     common(pipe)
 
     params_help = "Write --params=\"--flag value\" when they start with a dash."
@@ -294,7 +297,10 @@ def _run(args, db: ScriptDB, settings: dict, out: TextIO, err: TextIO,
         if kind == SCRIPT:
             run = runner.start_script(target, params=args.params, preset=args.preset)
         else:
-            run = runner.start_pipeline(target)
+            given, problem = pipelineparams.parse_assignments(args.param)
+            if problem is not None:
+                raise HeadlessError(problem)
+            run = runner.start_pipeline(target, params=given)
     except HeadlessError as e:
         return _refuse(str(e), args.json, out, err)
     try:

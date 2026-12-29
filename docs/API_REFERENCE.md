@@ -89,7 +89,7 @@ Module-level constants:
 | `rename_group(old, new)` | — | |
 | `reorder_groups(names)` | — | Persists tab order. |
 | `delete_group(name)` | — | |
-| `clone_group(source, new_name)` | `tuple[int, int]` | `(scripts_copied, pipelines_copied)`. A clone differs from its source in name, id and group only — `detached`, `label_color`, `is_favorite`, presets and step overrides all come along. Run history is the deliberate exception: the copy has not run yet. |
+| `clone_group(source, new_name)` | `tuple[int, int]` | `(scripts_copied, pipelines_copied)`. A clone differs from its source in name, id and group only — `detached`, `label_color`, `is_favorite`, presets, step overrides and pipeline parameters all come along. Run history is the deliberate exception: the copy has not run yet. |
 | `group_match_counts(query)` | `list[tuple[str, int]]` | `(group_name, matches)` for the search bar; ungrouped bucket last, blank query → `[]`. `%` and `_` are escaped to literals. |
 | `groups_with_match(query)` | `list[str]` | The names from `group_match_counts`, same order. |
 
@@ -98,11 +98,13 @@ Module-level constants:
 | Method | Returns | Notes |
 | --- | --- | --- |
 | `create_pipeline(name, group_name)` | `int` (new id) | |
-| `clone_pipeline(pipeline_id)` | `int` (new id) | Copies the steps and everything that defines them — including each step’s `params_override`. Names it `"… (copy)"`. Raises `ValueError` if not found. |
-| `copy_pipeline_to_group(pipeline_id, group_name, script_map, name)` | `int` (new id) | Copy / Paste into another group: a copy named `name` in `group_name`, each step pointed at `script_map[old script id]` (unmapped scripts kept). Every step field comes along, and the star and highlight, as in `clone_pipeline`. Raises `ValueError` if not found. |
+| `clone_pipeline(pipeline_id)` | `int` (new id) | Copies the steps and everything that defines them — including each step’s `params_override` and the pipeline's parameters. Names it `"… (copy)"`. Raises `ValueError` if not found. |
+| `copy_pipeline_to_group(pipeline_id, group_name, script_map, name)` | `int` (new id) | Copy / Paste into another group: a copy named `name` in `group_name`, each step pointed at `script_map[old script id]` (unmapped scripts kept). Every step field comes along, and the parameters, star and highlight, as in `clone_pipeline`. Raises `ValueError` if not found. |
 | `pipeline_identity(pipeline_id)` | `(name, group_name)` or `None` | |
 | `rename_pipeline(pipeline_id, name)` | — | |
-| `delete_pipeline(pipeline_id)` | — | Also deletes its steps and its schedule. |
+| `delete_pipeline(pipeline_id)` | — | Also deletes its steps, its parameters and its schedule. |
+| `pipeline_params(pipeline_id)` | list of `(name, default)` | The pipeline's parameters, in order. |
+| `set_pipeline_params(pipeline_id, params)` | — | Replaces the pipeline's parameters, in one transaction. `params` = `[(name, default), …]`. |
 | `list_pipelines(group_name)` | list of `(id, name, is_favorite, label_color)` | |
 | `list_pipeline_steps(pipeline_id)` | list of **14-tuples** | `(step_id, script_id, name, path, params, interpreter, params_override, trigger_mode, env_vars, work_dir, on_failure, retries, run_when, detached)`. `env_vars`, `work_dir` and `detached` come from the **script**, not the step. Slice it (`row[:8]`). |
 | `add_pipeline_step(pipeline_id, script_id)` | `int` (step id) | |
@@ -160,8 +162,8 @@ local time; the scheduling maths itself lives in `ryos.scheduling`.
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `export_to_file(path, group_name=None)` | — | JSON of groups/scripts/pipelines/presets; one group or all. Payload version **6**. |
-| `import_from_file(path, replace=False)` | `tuple[int, int]` | `(scripts_imported, pipelines_imported)`. `replace=True` overwrites matching groups; merge skips duplicate paths. |
+| `export_to_file(path, group_name=None)` | — | JSON of groups/scripts/pipelines/presets; one group or all. Payload version **8**, which added each pipeline's parameters. |
+| `import_from_file(path, replace=False)` | `tuple[int, int]` | `(scripts_imported, pipelines_imported)`. `replace=True` overwrites matching groups; merge skips duplicate paths. A file without pipeline parameters imports with none; unusable ones are dropped. |
 
 ---
 

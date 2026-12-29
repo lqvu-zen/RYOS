@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import failurepatterns, runoutput
+from . import failurepatterns, pipelineparams, runoutput
 from .logger import get_logger
 from .settings import DB_PATH
 
@@ -280,12 +280,33 @@ def _migrate_run_output(conn):
         conn.execute("ALTER TABLE runs ADD COLUMN output_key TEXT DEFAULT NULL")
 
 
+def _migrate_pipeline_params(conn):
+    conn.execute("CREATE TABLE IF NOT EXISTS pipeline_params ("
+                 "id INTEGER PRIMARY KEY AUTOINCREMENT, pipeline_id INTEGER NOT NULL, "
+                 "name TEXT NOT NULL, default_value TEXT NOT NULL DEFAULT '', "
+                 "sort_order INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pipeline_params_pipeline "
+                 "ON pipeline_params(pipeline_id, sort_order)")
+
+
+def _insert_pipeline_params(conn, pipeline_id: int, params) -> None:
+    for i, (name, default) in enumerate(params):
+        conn.execute("INSERT INTO pipeline_params (pipeline_id, name, default_value, "
+                     "sort_order) VALUES (?, ?, ?, ?)", (pipeline_id, name, default, i))
+
+
+def _copy_pipeline_params(conn, src: int, dst: int) -> None:
+    conn.execute("INSERT INTO pipeline_params (pipeline_id, name, default_value, sort_order) "
+                 "SELECT ?, name, default_value, sort_order FROM pipeline_params "
+                 "WHERE pipeline_id=? ORDER BY sort_order ASC, id ASC", (dst, src))
+
+
 _MIGRATIONS: dict = {2: _migrate_step_trigger_mode, 3: _migrate_label_color,
                      4: _migrate_script_env, 5: _migrate_run_history,
                      6: _migrate_schedules, 7: _migrate_step_failure_policy,
                      8: _migrate_drop_orphans, 9: _migrate_agent_exposed,
                      10: _migrate_meta, 11: _migrate_failure_patterns,
-                     12: _migrate_run_output}
+                     12: _migrate_run_output, 13: _migrate_pipeline_params}
 
 SCHEMA_VERSION = max((_BASELINE_VERSION, *_MIGRATIONS))
 
@@ -648,6 +669,11 @@ class ScriptDB:
                     "WHERE ps.pipeline_id=? ORDER BY ps.step_order ASC, ps.id ASC",
                     (p_id,),
                 ).fetchall()
+                params = conn.execute(
+                    "SELECT name, default_value FROM pipeline_params "
+                    "WHERE pipeline_id=? ORDER BY sort_order ASC, id ASC",
+                    (p_id,),
+                ).fetchall()
                 pipeline_data.append({
                     "name": p_name,
                     "group_name": p_group,
@@ -660,6 +686,8 @@ class ScriptDB:
                                "run_when": when}
                               for path, override, mode, on_fail, retries, when
                               in steps],
+                    "params": [{"name": name, "default": default}
+                               for name, default in params],
                 })
 
         data = {
@@ -668,7 +696,7 @@ class ScriptDB:
             # trigger_mode; v5 added env_vars / work_dir; v6 added the per-step
             # failure policy. Every one of them is defaulted on read, so older
             # files still import unchanged.
-            "version": 7,
+            "version": 8,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "groups": [{"name": g[0], "sort_order": g[1], "base_dir": g[2]} for g in groups],
             "scripts": script_data,
@@ -701,6 +729,7 @@ class ScriptDB:
                     )]
                     for pid in pipe_ids:
                         conn.execute("DELETE FROM pipeline_steps WHERE pipeline_id=?", (pid,))
+                        conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pid,))
                     conn.execute("DELETE FROM pipelines WHERE COALESCE(group_name,'')=?", (gname,))
                     conn.execute("DELETE FROM failure_rules WHERE script_id IN (SELECT id "
                                  "FROM scripts WHERE COALESCE(group_name,'')=?)", (gname,))
@@ -828,6 +857,8 @@ class ScriptDB:
                 # A hand-edited or reordered file could leave a leading 'with',
                 # which has no previous step to run alongside.
                 self._normalize_first_step(conn, p_id)
+                _insert_pipeline_params(conn, p_id,
+                                        pipelineparams.clean(p.get("params")))
 
             conn.commit()
         return added, skipped
@@ -1341,6 +1372,7 @@ class ScriptDB:
                         (new_pipe_id, new_script_id, step_order, params_override,
                          trigger_mode, on_failure, retries, run_when),
                     )
+                _copy_pipeline_params(conn, old_pipe_id, new_pipe_id)
             conn.commit()
             return len(source_scripts), len(source_pipelines)
 
@@ -1393,6 +1425,7 @@ class ScriptDB:
                     (new_id, script_map.get(script_id, script_id), step_order,
                      params_override, trigger_mode, on_failure, retries, run_when),
                 )
+            _copy_pipeline_params(conn, pipeline_id, new_id)
             conn.commit()
             return new_id
 
@@ -1491,6 +1524,7 @@ class ScriptDB:
                     (new_id, script_id, step_order, params_override, trigger_mode,
                      on_failure, retries, run_when),
                 )
+            _copy_pipeline_params(conn, pipeline_id, new_id)
             conn.commit()
             return new_id
 
@@ -1499,12 +1533,29 @@ class ScriptDB:
             conn.execute("DELETE FROM schedules WHERE kind='pipeline' AND pipeline_id=?",
                          (pipeline_id,))
             conn.execute("DELETE FROM pipeline_steps WHERE pipeline_id=?", (pipeline_id,))
+            conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pipeline_id,))
             conn.execute("DELETE FROM pipelines WHERE id=?", (pipeline_id,))
             conn.commit()
 
     def rename_pipeline(self, pipeline_id: int, name: str):
         with self._connect() as conn:
             conn.execute("UPDATE pipelines SET name=? WHERE id=?", (name, pipeline_id))
+            conn.commit()
+
+    def pipeline_params(self, pipeline_id: int) -> list[tuple[str, str]]:
+        """A pipeline's parameters in order, as (name, default)."""
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT name, default_value FROM pipeline_params "
+                "WHERE pipeline_id=? ORDER BY sort_order ASC, id ASC",
+                (pipeline_id,),
+            ).fetchall()
+
+    def set_pipeline_params(self, pipeline_id: int, params) -> None:
+        """Replace a pipeline's parameters. params = [(name, default), ...]"""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pipeline_id,))
+            _insert_pipeline_params(conn, pipeline_id, params)
             conn.commit()
 
     def list_pipelines(self, group_name: str) -> list:

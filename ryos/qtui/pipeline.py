@@ -4,22 +4,30 @@ Everything it shows or decides comes from `ryos.pipelinesteps`, shared with
 the Tk editor: row labels and policy marks, the move rules, the policy combo
 wording, the trigger toggle, the per-step preset choice, the Add Step list
 and the legend. This draws the controls and writes each change to the
-database as it is made, as the Tk editor does; Save only renames.
+database as it is made, as the Tk editor does; Save stores the name and the
+parameters.
 """
 
 from __future__ import annotations
 
 from typing import Callable
 
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QMessageBox, QPushButton,
-                               QVBoxLayout, QWidget)
+                               QListWidget, QMessageBox, QPlainTextEdit,
+                               QPushButton, QVBoxLayout, QWidget)
 
-from .. import pipelinesteps
+from .. import pipelineparams, pipelinesteps
 from .icons import IconButton
+from .scriptdialog import SPACE_SM
 
 LEGEND = pipelinesteps.LEGEND
+
+
+def _qt_length(text: str) -> int:
+    """How many cursor positions ``text`` takes: Qt counts in UTF-16 units."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 class PipelineEditorDialog(QDialog):
@@ -44,6 +52,24 @@ class PipelineEditorDialog(QDialog):
         self.name_edit = QLineEdit(name)
         form.addRow(QLabel("Name:"), self.name_edit)
         col.addLayout(form)
+
+        params_label = QLabel(pipelineparams.FIELD)
+        self.params_edit = QPlainTextEdit()
+        self.params_edit.setObjectName("envEdit")
+        self.params_edit.setMaximumHeight(90)
+        self.params_edit.setTabChangesFocus(True)
+        self.params_edit.setAccessibleDescription(pipelineparams.HINT)
+        self.params_edit.setPlainText(
+            pipelineparams.format_text(db.pipeline_params(pipeline_id)))
+        params_label.setBuddy(self.params_edit)
+        params_hint = QLabel(pipelineparams.HINT)
+        params_hint.setObjectName("cardPath")
+        params_hint.setWordWrap(True)
+        params_col = QVBoxLayout()
+        params_col.setSpacing(SPACE_SM)
+        for widget in (params_label, self.params_edit, params_hint):
+            params_col.addWidget(widget)
+        col.addLayout(params_col)
 
         steps_label = QLabel("Steps")
         col.addWidget(steps_label)
@@ -218,13 +244,31 @@ class PipelineEditorDialog(QDialog):
         self.reload(select=idx)
 
     def save(self) -> bool:
-        """Rename and close. The steps were saved as they changed."""
+        """Store the name and the parameters, and close. The steps were saved
+        as they changed."""
         name = self.name_edit.text().strip()
         if not name:
             self.warn(*pipelinesteps.NAME_REQUIRED)
             return False
+        params, problem = pipelineparams.parse_text(self.params_edit.toPlainText())
+        if problem is not None:
+            self.warn(pipelineparams.PROBLEM_TITLE, problem.message)
+            self._select_line(problem.line)
+            return False
         self.db.rename_pipeline(self.pipeline_id, name)
+        self.db.set_pipeline_params(self.pipeline_id, params)
         if self._on_save is not None:
             self._on_save()
         self.accept()
         return True
+
+    def _select_line(self, line: int) -> None:
+        lines = self.params_edit.toPlainText().split("\n")
+        start = sum(_qt_length(text) + 1 for text in lines[:line - 1])
+        cursor = self.params_edit.textCursor()
+        cursor.setPosition(start)
+        cursor.setPosition(start + _qt_length(lines[line - 1]),
+                           QTextCursor.MoveMode.KeepAnchor)
+        self.params_edit.setFocus()
+        self.params_edit.setTextCursor(cursor)
+        self.params_edit.ensureCursorVisible()

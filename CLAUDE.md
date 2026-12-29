@@ -43,6 +43,7 @@ To run a whole working session in the Qt app: `uv run python tests/session_smoke
 uv run ryos list [--json]
 uv run ryos run <script> [--preset LABEL | --params="--flag value"] [--timeout S] [--json]
 uv run ryos pipeline <pipeline> [--timeout S] [--json]
+uv run ryos pipeline <pipeline> --param TARGET=live  # a parameter's value for this run (repeatable)
 uv run ryos add <file> [--name N] [--group G] [--workdir DIR] [--params="..."] [--yes]
 uv run ryos edit <script> ... | remove <script>
 uv run ryos list --group <group>                     # only what is in that group
@@ -88,6 +89,7 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | Subprocess worker + output-queue protocol      | `ryos/runner.py`        |
 | `Job` state, `JobRegistry`, capacity split     | `ryos/jobs.py`          |
 | Pipeline sequencing, step policies             | `ryos/job_controller.py`|
+| Pipeline parameters: rules, a run's values     | `ryos/pipelineparams.py` |
 | Launching runs, shared by window and headless  | `ryos/jobhost.py`       |
 | Runs with no window (CLI engine)               | `ryos/headless.py`      |
 | Live records of command-line runs, for the window | `ryos/liveruns.py`   |

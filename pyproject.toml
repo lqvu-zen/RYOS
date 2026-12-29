@@ -107,6 +107,7 @@ files = [
     "ryos/configio.py",
     "ryos/scriptform.py",
     "ryos/settings_schema.py",
+    "ryos/pipelineparams.py",
     "ryos/pipelinesteps.py",
     "ryos/verdict.py",
     "ryos/themeform.py",

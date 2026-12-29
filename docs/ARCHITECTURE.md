@@ -94,6 +94,7 @@ without a display, and that is still where new logic belongs.
 | `ryos/verdict.py` | One shape for "can this proceed, and if not what do I tell the user" — kind, title, message, severity. | yes |
 | `ryos/scriptform.py` | The add/edit-script form: load and save, validation (a path that does not exist yet is a *question*, not a refusal), presets, what the card's parameter drop-down offers, file drops. Pure — `path_exists` is passed in. | yes |
 | `ryos/themeform.py` | Theme-editor rules: the colour labels, which colour an advanced row shows when nothing is overridden, and the naming check (case-insensitive, since two themes differing only in case collide on disk on Windows). | yes |
+| `ryos/pipelineparams.py` | A pipeline's named parameters: the editor's `NAME=default` box read and written, which names are allowed, `resolve` (defaults with a run's values over them; an unknown name is refused), the CLI's `--param`, what an import keeps, and when the window asks. | yes |
 | `ryos/pipelinesteps.py` | How a pipeline step reads in the editor (row label, policy marks) and what reordering does; reads step rows defensively by length. | yes |
 | `ryos/outputpanel.py` | Where a line of output goes (its job's tab, the "all" mirror, or nowhere), when the buffer is trimmed, and the panel's wording. | yes |
 | `ryos/configio.py` | What Export, Import and Delete All ask and report, including a Delete All prompt counted from the database. | yes |
@@ -180,6 +181,7 @@ is defaulted on read, so older files still import.
 | 5 | `env_vars`, `work_dir`. |
 | 6 | Per-step failure policy (`on_failure`, `retries`, `run_when`). |
 | 7 | Per-script `failure_patterns` (list, in order) and `fail_on_common` (0/1). |
+| 8 | Per-pipeline `params` (list of `name` and `default`, in order). |
 
 ## Data flow: running a script
 
@@ -229,7 +231,7 @@ hangs in Running forever.
 
 | File / dir | Contents |
 | --- | --- |
-| `scripts.db` | SQLite: scripts, groups, pipelines, pipeline steps, param presets, run history (`runs`), schedules. |
+| `scripts.db` | SQLite: scripts, groups, pipelines, pipeline steps, pipeline parameters (`pipeline_params`), param presets, run history (`runs`), schedules. |
 | `settings.json` | All app settings (tolerant load — corrupt/missing falls back to defaults). |
 | `logs/ryos.log` | Rotating log (1 MiB × 3 backups). |
 | `logs/ryos-cli.log` | The same, written by the command line. |
@@ -260,7 +262,7 @@ without Qt installed.
   v1 schema and is **frozen** — it is not where new schema goes. Numbered
   entries in `_MIGRATIONS` run once each, gated by SQLite's `PRAGMA
   user_version`, and each re-checks `PRAGMA table_info` so it is safe to run
-  twice. The schema is at v12; `SCHEMA_VERSION` is derived from the migration
+  twice. The schema is at v13; `SCHEMA_VERSION` is derived from the migration
   keys rather than written down separately.
 - **Widening an accessor row is a breaking change**: `db.get()` and
   `list_pipeline_steps()` are unpacked positionally in the UI, and appending a

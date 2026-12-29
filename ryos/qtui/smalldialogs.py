@@ -21,14 +21,15 @@ from __future__ import annotations
 import json
 from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog,
-                               QDialogButtonBox, QFileDialog, QFormLayout,
+                               QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox,
-                               QPlainTextEdit, QPushButton, QRadioButton,
+                               QPlainTextEdit, QPushButton, QRadioButton, QScrollArea,
                                QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import history, scheduleform, scriptform, stats
+from .. import history, pipelineparams, scheduleform, scriptform, stats
+from .scriptdialog import BODY_WIDTH, SPACE_SM
 from .widgets import ElidedLabel, button_row
 from ..grouping import validate_group_name
 from ..scheduling import DAILY, INTERVAL, WEEKLY, next_occurrence, normalize_spec
@@ -257,6 +258,71 @@ class TempParamDialog(QDialog):
 
     def accept_form(self) -> bool:
         self.result = self.e_params.text().strip()
+        self.accept()
+        return True
+
+
+class PipelineParamsDialog(QDialog):
+    """A pipeline's parameters for one run, each prefilled with its default.
+
+    ``result`` is ``{name: value}``, or None when cancelled. Any value is
+    accepted, a blank one included.
+    """
+
+    def __init__(self, parent: QWidget | None = None, *, name: str, params):
+        super().__init__(parent)
+        self.setWindowTitle(pipelineparams.run_title(name))
+        self.result: dict[str, str] | None = None
+        self.fields: dict[str, QLineEdit] = {}
+        self._labels: dict[QWidget, QWidget] = {}
+
+        body = QWidget()
+        rows = QVBoxLayout(body)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(SPACE_SM)
+        for param, default in params:
+            label = ElidedLabel(param)
+            field = QLineEdit(default)
+            field.setAccessibleName(param)
+            label.setBuddy(field)
+            field.installEventFilter(self)
+            self._labels[field] = label
+            rows.addWidget(label)
+            rows.addWidget(field)
+            self.fields[param] = field
+        rows.addStretch(1)
+
+        self.scroll_area = QScrollArea()
+        self.scroll_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll_area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setMinimumWidth(BODY_WIDTH)
+        self.scroll_area.setWidget(body)
+
+        hint = QLabel(pipelineparams.RUN_HINT)
+        hint.setObjectName("cardPath")
+        hint.setWordWrap(True)
+
+        col = QVBoxLayout(self)
+        col.addWidget(self.scroll_area, 1)
+        col.addWidget(hint)
+        self.buttons = _ok_cancel(self, self.accept_form, "Run")
+        col.addWidget(self.buttons)
+
+        first = next(iter(self.fields.values()), None)
+        if first is not None:
+            first.setFocus()
+            first.selectAll()
+
+    def eventFilter(self, obj, event) -> bool:
+        if event.type() == QEvent.Type.FocusIn and obj in self._labels:
+            for y in (self._labels[obj].geometry().top(), obj.geometry().bottom()):
+                self.scroll_area.ensureVisible(0, y, 0, SPACE_SM)
+        return super().eventFilter(obj, event)
+
+    def accept_form(self) -> bool:
+        self.result = {name: field.text() for name, field in self.fields.items()}
         self.accept()
         return True
 

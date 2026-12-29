@@ -227,6 +227,42 @@ class TestPipeline(_Base):
         code, out, _ = self.ryos("pipeline", "broken", "--json")
         self.assertEqual((code, json.loads(out)["status"]), (cli.EXIT_FAILED, "error"))
 
+    def with_params(self):
+        sid = self.script("show", "import os\nprint('T=' + os.environ['TARGET'],"
+                                  " 'N=' + os.environ['NOTE'])\n")
+        pid = self.db.create_pipeline("ship", "A")
+        self.db.add_pipeline_step(pid, sid)
+        self.db.set_pipeline_params(pid, [("TARGET", "staging"), ("NOTE", "")])
+        return pid
+
+    def test_param_gives_a_value_for_this_run(self):
+        pid = self.with_params()
+        for argv, said in (
+                ((), "T=staging N="),
+                (("--param", "target=live"), "T=live N="),
+                (("--param", "TARGET=a", "--param", "NOTE=x y", "--param", "TARGET=b"),
+                 "T=b N=x y"),
+                (("--param", "NOTE=k=v=w"), "T=staging N=k=v=w"),
+                (("--param", "TARGET="), "T= N=")):
+            with self.subTest(argv=argv):
+                code, out, _ = self.ryos("pipeline", "ship", *argv)
+                self.assertEqual(code, 0)
+                self.assertIn(said, out.splitlines())
+        self.assertEqual(self.db.pipeline_params(pid), [("TARGET", "staging"), ("NOTE", "")])
+
+    def test_a_bad_param_is_refused_and_nothing_runs(self):
+        pid = self.with_params()
+        for bad, said in (("TARGET", "NAME=VALUE"), ("=x", "NAME=VALUE"),
+                          ("NOPE=1", "TARGET, NOTE")):
+            with self.subTest(param=bad):
+                code, out, err = self.ryos("pipeline", "ship", "--param", bad)
+                self.assertEqual((code, out), (cli.EXIT_REFUSED, ""))
+                self.assertIn(said, err)
+                code, out, _ = self.ryos("pipeline", "ship", "--param", bad, "--json")
+                self.assertEqual((code, json.loads(out)["status"]),
+                                 (cli.EXIT_REFUSED, "refused"))
+        self.assertEqual(self.db.list_runs(pipeline_id=pid), [])
+
 
 class _Manage(_Base):
     """The management commands, through cli.main as a person would type them.

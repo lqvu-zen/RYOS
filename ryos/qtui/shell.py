@@ -40,8 +40,8 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
 
 from .. import activity, basefolder, bugreport, buildinfo, estimate, stats, suggestion
 from .. import (__version__, cardmenu, cardstyle, configio, detail, grouping,
-               liveruns, notifications, outputpanel, pipelinesteps, runoutput,
-               screens, scriptform, search, sections, selection, selfupdate,
+               liveruns, notifications, outputpanel, pipelineparams, pipelinesteps,
+               runoutput, screens, scriptform, search, sections, selection, selfupdate,
                swap, traypolicy, updates)
 from . import placement
 from ..themes import REFERENCE, readable_highlight, step_colour
@@ -1678,13 +1678,23 @@ class MainWindow(QMainWindow):
     def _run_pipeline_record(self, pid, name, group) -> None:
         if self._bridge is None:
             return
+        values = None
         if self._db is not None:
             steps, base = basefolder.pipeline_outside(self._db, pid, group)
             if basefolder.should_warn(self._settings, steps) and not self._go_outside(
                     basefolder.pipeline_warning_text(name, steps, base)):
                 return
+            declared = self._db.pipeline_params(pid)
+            if pipelineparams.should_ask(declared, self._db.list_pipeline_steps(pid)):
+                from .smalldialogs import PipelineParamsDialog
+                dlg = PipelineParamsDialog(self, name=name, params=declared)
+                self.run_dialog(dlg)
+                if dlg.result is None:
+                    return
+                values = dlg.result
         self._bridge.run_pipeline(pid, name, active_group=group,
                                   candidate_groups=list(self.card_lists),
+                                  params=values,
                                   on_refusal=self._show_refusal)
 
     def _go_outside(self, text: str) -> bool:

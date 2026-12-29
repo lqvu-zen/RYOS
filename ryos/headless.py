@@ -261,12 +261,14 @@ class HeadlessRunner:
             on_refusal=refusal.append)
         return self._begin(job, target, refusal)
 
-    def start_pipeline(self, target: Target) -> Run:
+    def start_pipeline(self, target: Target, *, params: dict | None = None) -> Run:
+        """Start a pipeline with ``params`` over its parameters' defaults."""
         self._refuse_if_running(target)
         refusal: list = []
         job = self.host.run_pipeline(
             target.item_id, target.name, trigger=self._trigger,
-            candidate_groups=[target.group], on_refusal=refusal.append)
+            candidate_groups=[target.group], params=params,
+            on_refusal=refusal.append)
         return self._begin(job, target, refusal)
 
     def stop(self, run: Run) -> None:

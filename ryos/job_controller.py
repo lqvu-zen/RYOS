@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import basefolder
+from . import basefolder, pipelineparams
 from .db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,
                  SOURCE_MANUAL, SOURCE_PIPELINE, TRIGGER_WITH,
                  WHEN_ON_FAILURE, WHEN_ON_SUCCESS)
@@ -116,6 +116,7 @@ class LaunchPlan:
     cmd: list | None = None
     #: Top-of-output line when the script is outside its group's base folder.
     note: str = ""
+    param_values: dict[str, str] | None = None
 
     @property
     def ok(self) -> bool:
@@ -230,8 +231,9 @@ class JobController:
 
     def plan_pipeline(self, pipeline_id: int, *, max_jobs: int,
                       active_group: str | None,
-                      candidate_groups=()) -> LaunchPlan:
-        """Decide whether a pipeline can run, and which group owns it.
+                      candidate_groups=(), params=None) -> LaunchPlan:
+        """Decide whether a pipeline can run, which group owns it, and the
+        values its parameters have for this run: ``params`` over the defaults.
 
         ``candidate_groups`` are the groups with a visible running section; the
         pipeline's own group wins over whichever tab happens to be open, so a
@@ -245,13 +247,17 @@ class JobController:
                 "Empty Pipeline",
                 "This pipeline has no steps.\nClick \u2699 to add scripts.",
                 severity="info"))
+        values, problem = pipelineparams.resolve(
+            self._db.pipeline_params(pipeline_id), params)
+        if problem is not None:
+            return LaunchPlan(refusal=Refusal(pipelineparams.UNKNOWN_TITLE, problem))
         group = active_group or ""
         for gname in candidate_groups:
             if any(p_id == pipeline_id
                    for p_id, *_ in self._db.list_pipelines(gname)):
                 group = gname
                 break
-        return LaunchPlan(steps=list(steps), group=group)
+        return LaunchPlan(steps=list(steps), group=group, param_values=values)
 
     def new_job(
         self,
@@ -266,6 +272,7 @@ class JobController:
         trigger: str = SOURCE_MANUAL,
         usual_seconds: float | None = None,
         output_key: str | None = None,
+        param_values: dict | None = None,
     ) -> Job:
         """Allocate, construct, and register a job; fire on_started; return it."""
         job_id = self._registry.new_id()
@@ -278,6 +285,7 @@ class JobController:
             trigger=trigger,
             usual_seconds=usual_seconds,
             output_key=output_key,
+            param_values=param_values,
         )
         self._registry.add(job)
         self._on_started(job)
@@ -490,7 +498,8 @@ class JobController:
             self._queue.put(("stderr", job.job_id, f"[ERROR] Parameter error: {e}\n", token))
             self._queue.put(("done", job.job_id, sid, "error", "", token))
             return
-        spec = build_run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars)
+        spec = build_run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars,
+                              values=job.param_values)
         self._launch(job, spec, name, sid, token)
 
     def _skip_unrunnable_head(self, job: Job) -> None:

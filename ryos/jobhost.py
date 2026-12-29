@@ -226,12 +226,14 @@ class JobHost:
     def run_pipeline(self, pipeline_id: int, name: str, *,
                      trigger: str = SOURCE_MANUAL,
                      active_group: str | None = None,
-                     candidate_groups=(),
+                     candidate_groups=(), params: dict | None = None,
                      on_refusal: Callable[[object], None] | None = None) -> Job | None:
-        """Start a pipeline, or report why not. The job when it started."""
+        """Start a pipeline, or report why not. The job when it started.
+        ``params`` are this run's values; a name left out has its default."""
         plan = self.controller.plan_pipeline(
             pipeline_id, max_jobs=self._max_jobs(),
-            active_group=active_group, candidate_groups=candidate_groups)
+            active_group=active_group, candidate_groups=candidate_groups,
+            params=params)
         if not plan.ok:
             if on_refusal is not None:
                 on_refusal(plan.refusal)
@@ -244,7 +246,8 @@ class JobHost:
             pipeline_queue=steps, pipeline_total=len(steps),
             trigger=trigger,
             usual_seconds=self._usual("pipeline", pipeline_id),
-            output_key=self._new_output_key())
+            output_key=self._new_output_key(),
+            param_values=plan.param_values)
         self._keep_output(job)
         job.start_time = datetime.now()
         self.controller.run_next_pipeline_step(job)

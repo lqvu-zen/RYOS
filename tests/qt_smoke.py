@@ -1025,9 +1025,11 @@ def check_pipeline_editor(app):
     import sys as _sys
     import tempfile
 
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QCheckBox
 
-    from ryos import pipelinesteps
+    from ryos import pipelineparams, pipelinesteps
     from ryos.db import (FAIL_CONTINUE, TRIGGER_AFTER, TRIGGER_WITH,
                          WHEN_ON_FAILURE, ScriptDB)
     from ryos.qtui.pipeline import PipelineEditorDialog
@@ -1126,7 +1128,6 @@ def check_pipeline_editor(app):
     if [s[1] for s in steps()] != [b, a, c]:
         PROBLEMS.append(f"Remove left {[s[1] for s in steps()]}")
 
-    # -- save only renames; an empty name is refused ------------------------------
     dlg.name_edit.setText("   ")
     if dlg.save() or warned != [pipelinesteps.NAME_REQUIRED[0]]:
         PROBLEMS.append("an empty pipeline name was accepted")
@@ -1134,11 +1135,66 @@ def check_pipeline_editor(app):
     if offered:
         PROBLEMS.append(f"the pipeline editor still offers {offered}")
     dlg.name_edit.setText(" Renamed ")
+
+    box = dlg.params_edit
+    told: list = []
+    dlg.warn = lambda title, text: told.append((title, text))
+    dlg.show()
+    bad = "TARGET=staging\nno equals here\nNOTE="
+    box.setPlainText(bad)
+    if dlg.save() or not dlg.isVisible() or db.pipeline_params(pid) or saved \
+            or db.list_pipelines("G")[0][1] != "P":
+        PROBLEMS.append("a parameter line with no = was accepted, or half saved")
+    if [t for t, _ in told] != [pipelineparams.PROBLEM_TITLE] or "Line 2" not in told[0][1]:
+        PROBLEMS.append(f"the bad parameter line was told as {told}")
+    if box.toPlainText() != bad or box.textCursor().selectedText() != "no equals here" \
+            or dlg.focusWidget() is not box:
+        PROBLEMS.append(f"after the refusal the box holds {box.toPlainText()!r}, selecting "
+                        f"{box.textCursor().selectedText()!r}, focus on {dlg.focusWidget()}")
+    for after in ("", "C=3"):
+        box.clear()
+        QTest.keyClicks(box, "A=1")
+        box.insertPlainText("\U0001f680")
+        QTest.keyClick(box, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClicks(box, "bad")
+        if after:
+            QTest.keyClick(box, Qt.Key.Key_Return)
+            QTest.keyClicks(box, after)
+        if "\u2028" not in box.document().toRawText():
+            PROBLEMS.append("Shift+Enter in the Parameters box made no soft line break")
+        told.clear()
+        if dlg.save() or "Line 2" not in told[0][1] \
+                or box.textCursor().selectedText() != "bad":
+            PROBLEMS.append(f"after Shift+Enter, then {after!r}, told {told}, selecting "
+                            f"{box.textCursor().selectedText()!r}")
+    box.setPlainText("TARGET = staging\n\nNOTE=")
     dlg.save()
     if db.list_pipelines("G")[0][1] != "Renamed" or saved != [True]:
         PROBLEMS.append("Save did not rename, or did not report back")
+    if db.pipeline_params(pid) != [("TARGET", "staging"), ("NOTE", "")]:
+        PROBLEMS.append(f"Save stored the parameters {db.pipeline_params(pid)}")
+
+    again = PipelineEditorDialog(db=db, pipeline_id=pid, name="Renamed", group="G")
+    if again.params_edit.toPlainText() != "TARGET=staging\nNOTE=":
+        PROBLEMS.append(f"reopened, the box shows {again.params_edit.toPlainText()!r}")
+    if again.params_edit.accessibleDescription() != pipelineparams.HINT:
+        PROBLEMS.append("the Parameters box does not carry its hint for a screen reader")
+    again.show()
+    again.name_edit.setFocus()
+    stops = []
+    for _ in range(2):
+        QTest.keyClick(again.focusWidget(), Qt.Key.Key_Tab)
+        stops.append(again.focusWidget())
+    if stops != [again.params_edit, again.list]:
+        PROBLEMS.append(f"Tab from Name goes to {stops}")
+    again.params_edit.setPlainText("OTHER=1")
+    again.reject()
+    if db.pipeline_params(pid) != [("TARGET", "staging"), ("NOTE", "")]:
+        PROBLEMS.append("Cancel changed the stored parameters")
+    again.deleteLater()
     print("  [ok] pipeline editor: labels, Add Step choices, move, with-prev, "
-          "policy combos, step presets, add/remove, rename, all stored")
+          "policy combos, step presets, add/remove, rename, all stored; parameters "
+          "stored on Save, a bad line refused and selected, Cancel changes nothing")
     dlg.deleteLater()
 
 
@@ -5367,6 +5423,200 @@ def check_run_with_params_and_new_pipeline(app):
           "parameters), temp param appended once, cancel runs nothing, ▶+ runs "
           "and keeps, + Pipeline refused on All then created and opened")
     win.deleteLater()
+
+
+def check_pipeline_params_ask(app):
+    """A pipeline with parameters asks once as it starts, whichever surface
+    started it: prefilled, Cancel starts nothing, and every step and retry
+    gets the values given."""
+    import sys as _sys
+    import tempfile
+
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel
+
+    from ryos import sections
+    from ryos.db import ScriptDB
+    from ryos.qtui.jobs import JobBridge
+    from ryos.qtui.smalldialogs import PipelineParamsDialog
+
+    tmp = Path(tempfile.mkdtemp())
+    db = ScriptDB(tmp / "ask.db")
+    db.create_group("G")
+    marker = tmp / "tried"
+    (tmp / "flaky.py").write_text(
+        "import os, pathlib, sys\nprint('T=' + os.environ['TARGET'], flush=True)\n"
+        f"m = pathlib.Path({str(marker)!r})\n"
+        "if not m.exists():\n    m.write_text('x')\n    sys.exit(1)\n", encoding="utf-8")
+    (tmp / "plain.py").write_text(
+        "import os\nprint('T=' + os.environ.get('TARGET', 'unset'))\n", encoding="utf-8")
+    flaky = db.add("flaky", str(tmp / "flaky.py"), "", _sys.executable, "G")
+    plain = db.add("plain", str(tmp / "plain.py"), "", _sys.executable, "G")
+
+    def pipeline(name, params, *script_ids):
+        pid = db.create_pipeline(name, "G")
+        steps = [db.add_pipeline_step(pid, sid) for sid in script_ids]
+        db.set_pipeline_params(pid, params)
+        return pid, steps
+    ship, steps = pipeline("ship", [("TARGET", "staging"), ("NOTE", "")], flaky, plain)
+    db.set_step_policy(steps[0], retries=1)
+    bare, _ = pipeline("bare", [], plain)
+    other, _ = pipeline("other", [("TARGET", "dev")], plain)
+    empty, _ = pipeline("empty", [("TARGET", "dev")])
+    db.set_favorite_pipeline(ship, True)
+
+    asked: list = []
+
+    def answering(*answers):
+        queue = list(answers)
+
+        def run_dialog(dlg):
+            if not isinstance(dlg, PipelineParamsDialog):
+                PROBLEMS.append(f"starting a pipeline opened {type(dlg).__name__}")
+                return
+            asked.append((dlg.windowTitle(),
+                          {n: f.text() for n, f in dlg.fields.items()}))
+            answer = queue.pop(0) if queue else None
+            if answer is None:
+                dlg.reject()
+                return
+            for name, value in answer.items():
+                dlg.fields[name].setText(value)
+            dlg.accept_form()
+        return run_dialog
+
+    def row(win, name):
+        return next(c for c in win.card_lists["G"].section(sections.PIPELINES).cards
+                    if c._name == name)
+
+    prefilled = ("Run ship", {"TARGET": "staging", "NOTE": ""})
+
+    bridge = JobBridge(db, {"max_parallel_jobs": 4})
+    lines: list = []
+    bridge.output.connect(lambda key, text, tag, *_step: lines.extend(text.splitlines()))
+    win = _open_window(app, db, bridge=bridge)
+    win.run_dialog = answering({"TARGET": "live"})
+    row(win, "ship").run_button.click()
+    _pump_until(app, lambda: len(bridge.registry) == 0 and lines.count("T=live") >= 3, 25.0)
+    if asked != [prefilled]:
+        PROBLEMS.append(f"a two-step pipeline with a retry asked {asked}")
+    if [ln for ln in lines if ln.startswith("T=")] != ["T=live"] * 3:
+        PROBLEMS.append(f"its steps and retry got {[ln for ln in lines if 'T=' in ln]}")
+    asked.clear()
+    lines.clear()
+    win.run_dialog = answering(None)
+    row(win, "ship").run_button.click()
+    app.processEvents()
+    if len(asked) != 1 or len(bridge.registry) or lines:
+        PROBLEMS.append(f"Cancel: asked {len(asked)}, {len(bridge.registry)} running")
+    asked.clear()
+    row(win, "bare").run_button.click()
+    _pump_until(app, lambda: len(bridge.registry) == 0 and "T=unset" in lines)
+    if asked or "T=unset" not in lines:
+        PROBLEMS.append(f"a pipeline with no parameters asked {asked}, printed {lines}")
+    refused: list = []
+    win._show_refusal = lambda refusal: refused.append(refusal.title)
+    row(win, "empty").run_button.click()
+    if asked or refused != ["Empty Pipeline"]:
+        PROBLEMS.append(f"an empty pipeline with parameters asked {asked}, said {refused}")
+    bridge.stop()
+    _close_window(app, win)
+
+    class _Bridge(_RecordingBridge):
+        def run_pipeline(self, pid, *a, params=None, **k):
+            self.started.append((pid, params))
+            return True
+
+    def normal(win):
+        row(win, "ship").run_button.click()
+
+    def chip(win):
+        next(c for c in win.card_lists["G"].favorite_cards
+             if c._name == "ship").run_button.click()
+
+    def all_tab(win):
+        win.show_group(None)
+        next(c for c in win.all_pages["G"].section(sections.PIPELINES).cards
+             if c._name == "ship").run_button.click()
+
+    def pane(win):
+        win.select_item("pipeline", ship, sections.PIPELINES)
+        app.processEvents()
+        win.detail.run.click()
+
+    for where, press, how in (
+            ("a normal row", normal, {}), ("a compact row", normal, {"compact": True}),
+            ("a favourite chip", chip, {}), ("All", all_tab, {}),
+            ("the detail pane", pane, {"workspace": True})):
+        bridge = _Bridge(db)
+        win = _open_window(app, db, bridge=bridge, **how)
+        asked.clear()
+        win.run_dialog = answering({"NOTE": "hi"})
+        press(win)
+        if asked != [prefilled] or bridge.started != [(ship, {"TARGET": "staging",
+                                                              "NOTE": "hi"})]:
+            PROBLEMS.append(f"Run on {where}: asked {asked}, started {bridge.started}")
+        _close_window(app, win)
+
+    bridge = _Bridge(db)
+    win = _open_window(app, db, bridge=bridge)
+    win.set_select_mode(True)
+    app.processEvents()
+    for name in ("ship", "bare", "other"):
+        QTest.mouseClick(row(win, name), Qt.MouseButton.LeftButton,
+                         pos=QPoint(row(win, name).width() // 2, 4))
+    asked.clear()
+    win.run_dialog = answering(None, {})
+    win.run_selected_button.click()
+    if [t for t, _ in asked] != ["Run ship", "Run other"] \
+            or bridge.started != [(bare, None), (other, {"TARGET": "dev"})]:
+        PROBLEMS.append(f"Run selected asked {asked}, started {bridge.started}")
+
+    many = [(f"P{i}", str(i)) for i in range(19)] + [("N" * 64, "last")]
+    dlg = PipelineParamsDialog(win, name="ship", params=many)
+    dlg.show()
+    app.processEvents()
+    fields = list(dlg.fields.values())
+    run = dlg.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    if dlg.focusWidget() is not fields[0] or fields[0].selectedText() != "0":
+        PROBLEMS.append("the first parameter is not focused with its text selected")
+    view = dlg.scroll_area.viewport()
+
+    def in_view(field):
+        return view.rect().contains(field.geometry().translated(field.parentWidget().pos()))
+    if in_view(fields[-1]):
+        PROBLEMS.append("20 parameters fit without scrolling, so nothing below was checked")
+    if not dlg.rect().contains(run.rect().translated(run.mapTo(dlg, QPoint(0, 0)))) \
+            or not run.isVisible():
+        PROBLEMS.append("Run is off the dialog with 20 parameters")
+    if dlg.height() > 640:
+        PROBLEMS.append(f"with 20 parameters the dialog is {dlg.height()} px high")
+    for field in fields[1:]:
+        QTest.keyClick(dlg.focusWidget(), Qt.Key.Key_Tab)
+        app.processEvents()
+        if dlg.focusWidget() is not field or not in_view(field):
+            PROBLEMS.append(f"Tab did not bring {field.accessibleName()[:8]} into view")
+            break
+    label = next(w for w in dlg.findChildren(QLabel) if w.buddy() is fields[-1])
+    if fields[-1].accessibleName() != "N" * 64 or label.toolTip() != "N" * 64 \
+            or "\u2026" not in label.text():
+        PROBLEMS.append("a long parameter name is not shortened with its full name kept")
+    if min(f.height() for f in fields) < 24 or run.height() < 24:
+        PROBLEMS.append("a field or Run is under 24 px high")
+    QTest.keyClick(fields[-1], Qt.Key.Key_Return)
+    if dlg.isVisible() or dlg.result != dict(many):
+        PROBLEMS.append(f"Enter gave {dlg.result}")
+    dlg.deleteLater()
+    dlg = PipelineParamsDialog(win, name="ship", params=many)
+    dlg.show()
+    QTest.keyClick(dlg.focusWidget(), Qt.Key.Key_Escape)
+    if dlg.isVisible() or dlg.result is not None:
+        PROBLEMS.append(f"Esc gave {dlg.result}")
+    dlg.deleteLater()
+    _close_window(app, win)
+    print("  [ok] pipeline parameters: asked once per run, prefilled, for every step and "
+          "retry, from every surface; Cancel starts nothing; 20 of them scroll")
 
 
 def _close_all_keeps_running(app, win, where) -> None:
@@ -10003,6 +10253,7 @@ def main() -> int:
     check_theme_editor_and_appearance(app)
     check_all_tab(app)
     check_run_with_params_and_new_pipeline(app)
+    check_pipeline_params_ask(app)
     check_output_panel(app)
     check_file_drop(app)
     check_badges_banner_previews(app)

@@ -292,6 +292,43 @@ class TestRunningAPipeline(_Base):
         self.assertEqual(run.status, "ok")
         self.assertIn("second try", run.lines)
 
+    def test_its_parameters_reach_every_step(self):
+        show = "import os\nprint('{}', os.environ['TARGET'], ascii(os.environ['NOTE']))\n"
+        pid, _ = self.pipeline(self.script("one", show.format("one")),
+                               self.script("two", show.format("two")))
+        self.db.set_pipeline_params(pid, [("TARGET", "staging"), ("NOTE", "")])
+        target = self.target(PIPELINE, pid)
+        run = self.runner.wait(self.runner.start_pipeline(target), 30)
+        self.assertEqual(run.status, "ok")
+        self.assertIn("one staging ''", run.lines)
+        self.assertIn("two staging ''", run.lines)
+
+        run = self.runner.wait(self.runner.start_pipeline(
+            target, params={"target": "live", "NOTE": "\u00e9 x"}), 30)
+        self.assertIn(r"one live '\xe9 x'", run.lines)
+        self.assertIn(r"two live '\xe9 x'", run.lines)
+
+        with self.assertRaisesRegex(HeadlessError, "NOPE.*TARGET, NOTE"):
+            self.runner.start_pipeline(target, params={"NOPE": "1"})
+        self.assertEqual(len(self.db.list_runs(pipeline_id=pid, kinds=(RUN_PIPELINE,))), 2)
+
+    def test_a_scheduled_run_uses_the_defaults(self):
+        marker = self.tmp / "got.txt"
+        sid = self.script("write", "import os, pathlib\n"
+                          f"pathlib.Path({str(marker)!r}).write_text(os.environ['TARGET'])\n")
+        pid, _ = self.pipeline(sid)
+        self.db.set_pipeline_params(pid, [("TARGET", "staging")])
+        now = datetime.now()
+        self.db.add_schedule("pipeline", pipeline_id=pid, spec_type="interval",
+                             spec='{"minutes": 5}', enabled=True,
+                             next_run_at=now - timedelta(seconds=1))
+        self.assertEqual(self.runner.host.run_due_schedules(now), 1)
+        end = time.monotonic() + 30
+        while len(self.runner.host.registry) and time.monotonic() < end:
+            self.runner.step()
+            time.sleep(0.02)
+        self.assertEqual(marker.read_text(), "staging")
+
     def test_stop(self):
         slow = self.script("slow", "import time\ntime.sleep(60)\n")
         never = self.script("never", "print('never')\n")

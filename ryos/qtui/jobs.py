@@ -106,12 +106,13 @@ class JobBridge(QObject):
     def run_pipeline(self, pipeline_id: int, name: str, *,
                      trigger: str = SOURCE_MANUAL,
                      active_group: str | None = None,
-                     candidate_groups=(),
+                     candidate_groups=(), params: dict | None = None,
                      on_refusal: Callable[[object], None] | None = None) -> bool:
         """Start a pipeline, or report why not. True when it started."""
         return self._host.run_pipeline(
             pipeline_id, name, trigger=trigger, active_group=active_group,
-            candidate_groups=candidate_groups, on_refusal=on_refusal) is not None
+            candidate_groups=candidate_groups, params=params,
+            on_refusal=on_refusal) is not None
 
     # -- schedules ---------------------------------------------------------
     def _tick_schedules(self) -> None:
