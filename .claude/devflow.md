@@ -6,7 +6,7 @@ The devflow skills and agents read this file for everything specific to this pro
 
 - **What it is:** RYOS ("Run Your Own Scripts") is a Windows desktop app that manages and runs a user's scripts and pipelines: cards grouped in tabs, a run history, schedules, and a command line (`ryos-cli`). It ships as GitHub releases of two zips (`RYOS-windows`, `RYOS-portable`) that update themselves from signed releases.
 - **Repo:** lqvu-zen/RYOS (main branch: `main`)
-- **Maintainer:** Vũ (lqvu-zen), time zone UTC+7. They decide, name versions, sign releases, use each release candidate and run the manual checks.
+- **Maintainer:** Vũ (lqvu-zen), time zone UTC+7. They decide, name versions, sign releases and run the manual checks.
 - **Languages and stack:** Python >= 3.10 (frozen builds use 3.14), PySide6 (Qt), SQLite, cx_Freeze, uv
 
 ## Where things live
@@ -38,7 +38,7 @@ The devflow skills and agents read this file for everything specific to this pro
 - **Process handles live in `Job.processes`** (`step_token -> Popen`); `Stop` walks `job.active_processes()`. Don't use `Job.current_process` in anything pipeline-aware.
 - **Parameters parse with** `shlex.split(params, posix=not sys.platform.startswith("win"))`.
 - **Variant IDs and zip names are fixed** once released (`ryos/buildinfo.py`): each build's update notice names its own zip. `windows-ai` and `agent` were dropped with MCP in 2.4; their IDs are never reused.
-- **Don't touch the version.** `__version__` changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit made by the `release` skill, never per change, never `-dev`. The maintainer chooses the number.
+- **Don't touch the version.** `__version__` changes only in the `Release X.Y.Z` commit of a release, never per change, never `-rcN` or `-dev`. The maintainer chooses the number.
 - **No code comments** in new or changed code (`CLAUDE.md`, Code Style). Names, structure and tests carry the intent; why-it-exists notes belong in `docs/` and the commit message. CI fails any new comment line under `ryos/`.
 - **Every escaped bug adds its check.** One line in `docs/BEHAVIOUR.md` § Escapes: "#NN (vX.Y.Z): should have been caught by <check>; added <test / map entry / release_check case>".
 - **Commits go straight to `main` and are pushed.** After each gated commit (reviewer's `READY TO COMMIT`, the maintainer's yes), push to `origin/main`. There is no `develop` branch, so `/devflow:run-plan` does not run here; continue the plan one step per tab with `/devflow:next-step`. Never force-push; never create tags or releases without the maintainer.
@@ -92,7 +92,8 @@ The implementer runs on the board's `implementer.escalate` model, Opus at medium
 ## Release
 
 - **Repo:** `lqvu-zen/RYOS`.
-- **Version files:** `ryos/__init__.py` (`__version__ = "X.Y.Z-rcN"`); `setup_cxfreeze.py` (`version=`, numbers only: `X.Y.Z`).
+- **Order:** no release candidate and no promotion, so this is done by hand, not with `/devflow-release:release`. The maintainer names the version; commit `Release X.Y.Z`, push and wait for green CI; **Build**; **Sign**; **Gate**; the `devflow-release:tester` agent on the zips in `dist/`, briefed with the version and no tag; the maintainer ticks the **Checklist**; a fresh review by the plugin's `references/release-review.md`, without its candidate and promotion checks, prints `READY TO PUBLISH`; publish. A failure before publishing is fixed on `main` and the steps run again from **Build**.
+- **Version files:** `ryos/__init__.py` (`__version__ = "X.Y.Z"`); `setup_cxfreeze.py` (`version=`, `X.Y.Z`).
 - **Build:** `uv run --python 3.14 --with cx_Freeze python build_release.py`; it ends with `build_release done`.
 - **Gate:** `uv run --python 3.14 python tests/release_check.py` on throwaway data; it ends with `RELEASE CHECK PASSED`.
 - **Stamp:** `dist/release_check.passed`, written by **Gate** and read by the guard. RYOS's own `.claude/hooks/guard.py` also runs and binds the stamp to `SHA256SUMS.txt.sig` as well (UP-35), until devflow's `release_stamp.binds` can name both files.
@@ -147,13 +148,13 @@ Coming from 2.3.x or earlier? Download this release by hand once (your data stay
 5. SmartScreen's "Unknown publisher" is expected: RYOS is not code-signed. Choose **More info -> Run anyway** only for a download that passed the check.
 ```
 
-Publish with `gh release create vX.Y.Z <the four artifacts> -R lqvu-zen/RYOS --target <full sha of HEAD> --title "vX.Y.Z" --notes-file <notes.md>` (`--prerelease` for a candidate, `--latest` for a release).
+Publish with `gh release create vX.Y.Z <the four artifacts> -R lqvu-zen/RYOS --target <full sha of HEAD> --title "vX.Y.Z" --notes-file <notes.md> --latest`.
 
 ### Checklist
 
 - [ ] `uv run python tests/real_data_smoke.py` on the real data (and `--db <backup>` on an older backup): no count dropped.
 - [ ] The real data looks right after the upgrade (scripts, groups, pipelines, schedules, history).
-- [ ] A fresh download from the candidate's release page installs and starts; SmartScreen's flow; the hash matches `SHA256SUMS.txt`.
+- [ ] The built `RYOS-windows.zip`, extracted into a new folder, installs and starts; the hash matches `SHA256SUMS.txt`.
 - [ ] Properties -> Details on `RYOS.exe` and `ryos-cli.exe` shows the publisher.
 - [ ] The docs audit (`docs/PROMPTS.md`, Upkeep) ran since the last release, including the anchor check over `docs/architecture/`.
 
@@ -168,7 +169,7 @@ Publish with `gh release create vX.Y.Z <the four artifacts> -R lqvu-zen/RYOS --t
 
 - Few release plans: the current one and the next at most.
 - The version number is the maintainer's: always ask, even if one was proposed earlier.
-- Every release goes through a release candidate, through `devflow-release` (from 2026-12-04; RYOS's own `release-ryos`, `ryos-tester` and `ryos-reviewer` are retired), or by hand as **Release** says. Between a candidate and its promotion only `docs/`-only commits land on `main`.
+- No release candidates (2026-12-29): a release is published straight as `X.Y.Z`, by hand as **Release** says. RYOS's own `release-ryos`, `ryos-tester` and `ryos-reviewer` are retired.
 - Every escaped bug adds its check.
 - Clear `dist/` after every release.
 - A session that breaks a process rule adds the rule or guard case that would have stopped it (`docs/BEHAVIOUR.md` § Harness escapes): a `.claude/devflow.json` entry, a `.claude/settings.json` rule, or a fix to devflow's guard in `D:\Projects\devflow`.

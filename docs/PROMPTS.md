@@ -152,43 +152,47 @@ Build both zips and run tests/release_check.py. Report pass or fail per
 check. Fix nothing yet.
 ```
 
-**Tester agent on a release candidate** (coding tab):
+**Tester agent on a release build** (coding tab, before publishing):
 ```
-Run devflow-release:tester on the {vX.Y.Z-rcN} zips in dist/: every change since
-{last tag}, both layouts, each relevant download. Report PASS or FAIL per
-flow, with screenshots for failures.
+Run devflow-release:tester on the {X.Y.Z} zips in dist/ (no candidate and no
+tag): every change since {last tag}, both layouts, each relevant download.
+Report PASS or FAIL per flow, with screenshots for failures.
 ```
 
-**Report what you found while using a release candidate** (secretary tab):
+**Report what you found while trying a release build** (secretary tab):
 ```
-While using {vX.Y.Z-rcN} I found: {what happened, steps, which download}.
+While trying the {X.Y.Z} build I found: {what happened, steps, which download}.
 File it as a GitHub issue, triage it, and tell me whether it blocks
-promotion.
+publishing.
 ```
 
 ---
 
 ## 5. Releasing (coding tab, High effort)
 
-**Start a release candidate:**
+**Start a release** (no release candidates; not `/devflow-release:release`):
 ```
-/devflow-release:release Start the release candidate for {X.Y.Z}: release_check.py,
-then publish v{X.Y.Z}-rc1 as a GitHub pre-release, then run the tester.
-Give me the manual checklist. Stop there; don't promote.
-```
-
-**Promote after the RC days:**
-```
-/devflow-release:release I've used v{X.Y.Z}-rc{N} for {days} days and ticked the
-checklist: {anything worth noting}. Promote the same commit to v{X.Y.Z}:
-release_check.py, then the release review (READY TO PUBLISH), then publish.
-Close the issues the notes name.
+Release {X.Y.Z} by hand, following "Order" under Release in .claude/devflow.md:
+the version commit, green CI, the build. Stop for me to sign.
 ```
 
-**A new RC after a fix:**
+**Carry on after signing:**
 ```
-/devflow-release:release rc{N} had {problem}, now fixed in {commit}. Cut
-v{X.Y.Z}-rc{N+1} through the same flow.
+I signed the {X.Y.Z} build. Run release_check.py, then the tester on the zips,
+then give me the checklist. Don't publish yet.
+```
+
+**Publish:**
+```
+I ticked the checklist for {X.Y.Z}: {anything worth noting}. Run the release
+review, and publish if it prints READY TO PUBLISH. Close the issues the notes
+name.
+```
+
+**A fix before publishing:**
+```
+The {X.Y.Z} build had {problem}, now fixed in {commit}. Run the release steps
+again from the build; I'll sign again.
 ```
 
 **Something is wrong with a published release:**
