@@ -63,3 +63,6 @@ __pycache__/
 /.mypy_cache
 /.claude/worktrees
 .claude/settings.json
+
+docs/plans/
+docs/STATUS.md

@@ -251,9 +251,8 @@ put only the public key into the code.
 
 **A secretary edit got reverted** (coding tab):
 ```
-The secretary's edit to {file} was reverted. Restore it from {where} and
-commit it; secretary edits to docs/STATUS.md and docs/plans/ are always
-committed, never reverted.
+The secretary's edit to {file} was reverted. Restore it from {where}.
+docs/STATUS.md and docs/plans/ are local only: never commit or revert them.
 ```
 
 **Where did this decision come from?** (secretary tab):

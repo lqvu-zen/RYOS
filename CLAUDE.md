@@ -123,7 +123,7 @@ extracted, lives in `docs/ARCHITECTURE.md`.
 
 What must keep working, and **every surface** it shows up on (normal and compact rows, favourite chips, the All tab, the detail pane, select mode, scripts and pipelines, window and CLI), with the test guarding each: `docs/BEHAVIOUR.md`. Read an area's rows before changing it; a fix updates its entry and test, a new behaviour adds one.
 
-`docs/STATUS.md` is the project status, kept by `/devflow:manage-project` (with the read-only `devflow:planner` agent for drafting plans); coding sessions read it but record plan progress in each plan's Status table.
+`docs/STATUS.md` is the project status, kept by `/devflow:manage-project` (with the read-only `devflow:planner` agent for drafting plans); coding sessions read it but record plan progress in each plan's Status table. It and `docs/plans/` are local only: gitignored, never committed or pushed.
 
 Execution runs in a `threading.Thread`; output is fed through a `queue.Queue` and drained every 80 ms by `JobHost.pump()` (`ryos/jobhost.py`) — on the UI thread by a `QTimer` in the window (`qtui/jobs.py`).
 
@@ -148,7 +148,7 @@ This project uses the devflow plugin. Its profile is `.claude/devflow.md` (archi
 
 - New capability or improvement: `/devflow:add-feature`. Bug or red CI: `/devflow:fix-bug`. Shipping: `/devflow-release:release` with the `devflow-release` plugin, else by hand as **Release** in the profile says. Status, issues, plans and decisions: `/devflow:manage-project`. Continue the plan: `/devflow:next-step`.
 - What must keep working, on every surface, with the test guarding each: `docs/BEHAVIOUR.md`. Read an area's rows before changing it; a fix updates its entry and test, a new behaviour adds one.
-- Project status: `docs/STATUS.md`, kept by the project manager. Plans: `docs/plans/`, one fresh coding session per step; claim the step first.
+- Project status: `docs/STATUS.md`, kept by the project manager. Plans: `docs/plans/`, one fresh coding session per step; claim the step first. Both are local only (gitignored).
 - The version changes only in a `Release candidate X.Y.Z-rcN` or `Release X.Y.Z` commit.
 - Where another rule in this file meets one of devflow's, **Architecture rules** in `.claude/devflow.md` says which applies.
 - **The escape rule.** Every bug found after a release gets one line in `docs/BEHAVIOUR.md` § Escapes, and its fix adds the check that would have caught it.

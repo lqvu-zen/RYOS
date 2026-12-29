@@ -42,6 +42,7 @@ The devflow skills and agents read this file for everything specific to this pro
 - **No code comments** in new or changed code (`CLAUDE.md`, Code Style). Names, structure and tests carry the intent; why-it-exists notes belong in `docs/` and the commit message. CI fails any new comment line under `ryos/`.
 - **Every escaped bug adds its check.** One line in `docs/BEHAVIOUR.md` § Escapes: "#NN (vX.Y.Z): should have been caught by <check>; added <test / map entry / release_check case>".
 - **Commits go straight to `main` and are pushed.** After each gated commit (reviewer's `READY TO COMMIT`, the maintainer's yes), push to `origin/main`. There is no `develop` branch, so `/devflow:run-plan` does not run here; continue the plan one step per tab with `/devflow:next-step`. Never force-push; never create tags or releases without the maintainer.
+- **The plan and status stay local.** `docs/plans/` and `docs/STATUS.md` are gitignored: edit them in place, never commit or push them.
 
 ## Verify
 
