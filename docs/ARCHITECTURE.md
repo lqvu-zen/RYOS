@@ -299,7 +299,7 @@ One CI trap worth knowing: `--no-project` still resolves against a local
 command will not reproduce the failure.
 
 CI (`.github/workflows/ci.yml`) runs ruff and the unit suite on Ubuntu and
-Windows × Python 3.10/3.14, mypy, the Qt, launch and session smokes
+Windows with Python 3.14, mypy, the Qt, launch and session smokes
 offscreen on Ubuntu, and the Qt smoke offscreen on Windows. `ruff` and `mypy`
 are pinned to a version there; raise the pin by hand. Dependabot
 (`.github/dependabot.yml`) proposes action updates. The Frozen builds workflow (`.github/workflows/frozen.yml`,
