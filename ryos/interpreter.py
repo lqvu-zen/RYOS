@@ -178,20 +178,28 @@ def parse_env_vars(raw) -> dict[str, str]:
 
 
 def build_run_spec(cmd: list[str], work_dir: str = "", env_vars=None,
-                   base_env=None, values: dict[str, str] | None = None) -> RunSpec:
+                   base_env=None, values: dict[str, str] | None = None,
+                   blank=()) -> RunSpec:
     """Compose a RunSpec from a command and a script's stored overrides.
 
     The environment is the parent's with the script's pairs laid over the top,
     never a replacement: a bare environment has no PATH, which on Windows
     breaks the interpreter lookup the command usually depends on.
 
-    ``values`` are the run's pipeline parameters. They win over both, whatever
-    case the other name is written in: Windows reads the two as one variable.
+    ``values`` are the run's pipeline parameters and what earlier steps passed
+    on. They win over both, whatever case the other name is written in: Windows
+    reads the two as one variable. Each name in ``blank`` is set to "" in place
+    of an inherited variable, unless the script's own pairs have it.
     """
     cwd = work_dir.strip() if isinstance(work_dir, str) else ""
     overlay = parse_env_vars(env_vars)
     env = ({**(os.environ if base_env is None else base_env), **overlay}
-           if overlay or values else None)
+           if overlay or values or blank else None)
+    if env is not None and blank:
+        own = {name.upper() for name in overlay}
+        unset = {name.upper() for name in blank}
+        env = {k: v for k, v in env.items() if k.upper() not in unset or k in overlay}
+        env.update({name: "" for name in blank if name.upper() not in own})
     if env is not None and values:
         taken = {name.upper() for name in values}
         env = {k: v for k, v in env.items() if k.upper() not in taken}

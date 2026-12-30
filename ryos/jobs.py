@@ -22,6 +22,11 @@ class Job:
         self.usual_seconds = usual_seconds
         self.output_key = output_key
         self.param_values: dict[str, str] = dict(param_values or {})
+        self.step_set: dict = {}
+        self.step_values: dict[str, str] = {}
+        self.unset_names: dict[str, str] = {}
+        self.group_values: dict[str, str] = {}
+        self.group_blanks: tuple = ()
         self.kind = kind
         # What started this run, recorded in the history row. "manual" until
         # something other than a click can start a job.

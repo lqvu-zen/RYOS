@@ -1197,6 +1197,44 @@ def check_pipeline_editor(app):
           "stored on Save, a bad line refused and selected, Cancel changes nothing")
     dlg.deleteLater()
 
+    from ryos import stepvalues
+    for name, body in (("sets.py", "print('::ryos set OUT=1')\n"),
+                       ("uses.py", "import os\nprint(os.environ['OUT'])\n")):
+        (tmp / name).write_text(body, encoding="utf-8")
+    values = db.create_pipeline("Values", "G")
+    for name in ("sets", "uses"):
+        db.add_pipeline_step(values, db.add(name, str(tmp / f"{name}.py"), "",
+                                            _sys.executable, "G"))
+    passing = PipelineEditorDialog(db=db, pipeline_id=values, name="Values", group="G")
+
+    def rows():
+        return [passing.list.item(i).text() for i in range(passing.list.count())]
+    if rows() != ["  1.  sets  \u00b7  sets OUT", "  2.  uses  \u00b7  uses OUT"]:
+        PROBLEMS.append(f"the rows of a pipeline that passes a value read {rows()}")
+    passing.list.setCurrentRow(0)
+    passing.down_button.click()
+    if rows() != ["  1.  uses", "  2.  sets  \u00b7  sets OUT"]:
+        PROBLEMS.append(f"after a move the value marks read {rows()}")
+    if passing.list.accessibleDescription() != stepvalues.HINT:
+        PROBLEMS.append("the step list does not carry the value hint")
+    from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
+    passing.show()
+    app.processEvents()
+    passing.resize(passing.minimumSize())
+    app.processEvents()
+    squeezed = [(type(w).__name__, w.height())
+                for kind in (QComboBox, QPushButton)
+                for w in passing.findChildren(kind)
+                if w.height() < w.minimumSizeHint().height()]
+    squeezed += [(w.text(), w.height()) for w in passing.findChildren(QLabel)
+                 if w.wordWrap() and w.height() < w.heightForWidth(w.width())]
+    if squeezed:
+        PROBLEMS.append(f"at its minimum size the pipeline editor squeezes {squeezed}")
+    passing.close()
+    passing.deleteLater()
+    print("  [ok] pipeline editor: rows say which steps set and use a value, "
+          "and follow a reorder")
+
 
 def check_shell(app):
     """The window: output routing, the buffer cap, search, and re-theming.

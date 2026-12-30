@@ -606,6 +606,29 @@ def step_pipeline(s: Session) -> None:
     ok("pipeline: built in the editor with a carry-on step and a cleanup step, "
        "runs in order, the cleanup runs because a step failed, history recorded")
 
+    folder = s.work / "values folder"
+    folder.mkdir()
+    made = str(folder / "out.txt")
+    s.db.create_group("Values")
+    passing = s.db.create_pipeline("Pass on", "Values")
+    for name, body in (("Make", f"print('::ryos set OUT=' + {made!r})\n"),
+                       ("Between", "print('between')\n"),
+                       ("Take", "import os\nprint('got=' + os.environ['OUT'])\n")):
+        path = s.work / f"value_{name}.py"
+        path.write_text(body, encoding="utf-8")
+        s.db.add_pipeline_step(passing, s.db.add(name, str(path), "", sys.executable,
+                                                 "Values"))
+    win.reload()
+    win.show_group("Values")
+    s.card("Values", "Pass on").run_button.click()
+    s.wait_for(lambda: "got=" + made in s.output("Pass on"),
+               "the value passed from step 1 to step 3", timeout=30)
+    s.idle("passing a value", timeout=30)
+    if "::ryos set OUT=" + made not in s.output("Pass on"):
+        problem(f"the marked line left the output: {s.output('Pass on')!r}")
+    win.show_group("Project")
+    ok("pipeline: step 1 passes a path with a space to step 3, the marked line shown")
+
 
 def step_schedule(s: Session) -> None:
     hello = s.script_id("Say hello")

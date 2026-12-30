@@ -74,9 +74,19 @@ def step_label(step, index: int) -> str:
     return label + policy_marks(step)
 
 
-def step_labels(steps) -> list[str]:
-    """Every row, in order."""
-    return [step_label(step, i) for i, step in enumerate(steps)]
+def flow_marks(sets, uses) -> str:
+    """A suffix naming the values a step passes on and reads, or ""."""
+    marks = [f"{verb} {', '.join(names)}"
+             for verb, names in (("sets", sets), ("uses", uses)) if names]
+    return "".join(f"  ·  {m}" for m in marks)
+
+
+def step_labels(steps, flow=None) -> list[str]:
+    """Every row, in order. ``flow`` is ``(sets, uses)`` for each."""
+    labels = [step_label(step, i) for i, step in enumerate(steps)]
+    if flow is None:
+        return labels
+    return [label + flow_marks(*marks) for label, marks in zip(labels, flow)]
 
 
 def can_move(index: int | None, count: int, delta: int) -> bool:

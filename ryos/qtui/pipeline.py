@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox,
                                QListWidget, QMessageBox, QPlainTextEdit,
                                QPushButton, QVBoxLayout, QWidget)
 
-from .. import pipelineparams, pipelinesteps
+from .. import pipelineparams, pipelinesteps, stepvalues
 from .icons import IconButton
 from .scriptdialog import SPACE_SM
 
@@ -28,6 +28,25 @@ LEGEND = pipelinesteps.LEGEND
 def _qt_length(text: str) -> int:
     """How many cursor positions ``text`` takes: Qt counts in UTF-16 units."""
     return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+class _Caption(QLabel):
+    """A wrapped caption that holds its own height. Left to height-for-width,
+    Qt leaves the wrapped lines out of the dialog's minimum and squeezes the
+    controls to make room for them."""
+
+    def __init__(self, text: str):
+        super().__init__(text)
+        self.setObjectName("cardPath")
+        self.setWordWrap(True)
+
+    def hasHeightForWidth(self) -> bool:
+        return False
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.setMinimumHeight(0)
+        self.setFixedHeight(self.heightForWidth(event.size().width()))
 
 
 class PipelineEditorDialog(QDialog):
@@ -42,6 +61,7 @@ class PipelineEditorDialog(QDialog):
         self.pipeline_id = pipeline_id
         self._on_save = on_save
         self._steps: list = []
+        self._texts: dict[str, str] = {}
         self._filling = False     # set while controls are loaded, not changed
         # Injectable, so the empty-name refusal can be checked without a box.
         self.warn: Callable[[str, str], None] = \
@@ -62,9 +82,7 @@ class PipelineEditorDialog(QDialog):
         self.params_edit.setPlainText(
             pipelineparams.format_text(db.pipeline_params(pipeline_id)))
         params_label.setBuddy(self.params_edit)
-        params_hint = QLabel(pipelineparams.HINT)
-        params_hint.setObjectName("cardPath")
-        params_hint.setWordWrap(True)
+        params_hint = _Caption(pipelineparams.HINT)
         params_col = QVBoxLayout()
         params_col.setSpacing(SPACE_SM)
         for widget in (params_label, self.params_edit, params_hint):
@@ -75,6 +93,7 @@ class PipelineEditorDialog(QDialog):
         col.addWidget(steps_label)
         self.list = QListWidget()
         steps_label.setBuddy(self.list)
+        self.list.setAccessibleDescription(stepvalues.HINT)
         col.addWidget(self.list, 1)
 
         controls = QHBoxLayout()
@@ -88,10 +107,8 @@ class PipelineEditorDialog(QDialog):
         controls.addStretch(1)
         col.addLayout(controls)
 
-        legend = QLabel(LEGEND)
-        legend.setObjectName("cardPath")
-        legend.setWordWrap(True)
-        col.addWidget(legend)
+        col.addWidget(_Caption(LEGEND))
+        col.addWidget(_Caption(stepvalues.HINT))
 
         policy = QFormLayout()
         self.on_failure = QComboBox()
@@ -146,11 +163,17 @@ class PipelineEditorDialog(QDialog):
         self._filling = True
         try:
             self.list.clear()
-            self.list.addItems(pipelinesteps.step_labels(self._steps))
+            self.list.addItems(pipelinesteps.step_labels(
+                self._steps, stepvalues.flow(self._steps, read=self._file_text)))
         finally:
             self._filling = False
         self.list.setCurrentRow(keep if 0 <= keep < self.list.count() else -1)
         self._on_selection(self.list.currentRow())
+
+    def _file_text(self, path: str) -> str:
+        if path not in self._texts:
+            self._texts[path] = stepvalues.file_text(path)
+        return self._texts[path]
 
     def selected_index(self) -> int | None:
         row = self.list.currentRow()

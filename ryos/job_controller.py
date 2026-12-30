@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import basefolder, pipelineparams
+from . import basefolder, pipelineparams, stepvalues
 from .db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,
                  SOURCE_MANUAL, SOURCE_PIPELINE, TRIGGER_WITH,
                  WHEN_ON_FAILURE, WHEN_ON_SUCCESS)
@@ -362,6 +362,10 @@ class JobController:
                     if job.group_size > 1 and act.token in job.group_labels:
                         step = (act.token, job.group_labels[act.token])
                     emit(job.tab_key, act.text, act.tag, step)
+                    if act.status is None:
+                        note = self._take_value(job, act.token, act.text)
+                        if note is not None:
+                            emit(job.tab_key, note, "info", step)
                 if act.status is not None:
                     flush()
                     # A completion item always carries its script id (protocol).
@@ -378,6 +382,21 @@ class JobController:
             if deadline is not None and self._clock() >= deadline:
                 flush()
                 return True
+
+    def _take_value(self, job: Job, token, text: str) -> str | None:
+        """Keep what a running step's marked line passes on. Returns the note to
+        show for a line that passes nothing."""
+        if token not in job.group_pending:
+            return None
+        parsed = stepvalues.parse_line(text)
+        if parsed is None:
+            return None
+        name, value, problem = parsed
+        if problem is not None:
+            start = "" if text.endswith("\n") else "\n"
+            return f"{start}  ↳ value not passed on: {problem}\n"
+        job.step_set[token] = stepvalues.with_value(job.step_set.get(token, {}), name, value)
+        return None
 
     def run_next_pipeline_step(self, job: Job) -> None:
         """Pop and launch the next step, or the whole concurrent group it leads.
@@ -400,6 +419,14 @@ class JobController:
         batch = [job.pipeline_queue.pop(0)]
         while job.pipeline_queue and job.pipeline_queue[0][7] == TRIGGER_WITH:
             batch.append(job.pipeline_queue.pop(0))
+
+        values = dict(job.param_values)
+        for name, value in job.step_values.items():
+            values = stepvalues.with_value(values, name, value)
+        job.group_values = values
+        job.group_blanks = tuple(job.unset_names)
+        for step in batch:
+            self._expect_values(job, step)
 
         # Reserve every token before launching any member, so no member can
         # report done into a group that does not yet know about its siblings.
@@ -472,6 +499,12 @@ class JobController:
                 out.append((token, note))
         return out
 
+    def _expect_values(self, job: Job, step) -> None:
+        """Note the names this step's file sets: a later step reads each as empty
+        if the run never sets it."""
+        for name in stepvalues.names_set(stepvalues.file_text(step[3])):
+            job.unset_names = stepvalues.with_value(job.unset_names, name, "")
+
     def _launch_step(self, job: Job, token, step) -> None:
         """Launch one step under `token`. Also the retry path, so an attempt is
         assembled exactly the same way every time.
@@ -499,7 +532,7 @@ class JobController:
             self._queue.put(("done", job.job_id, sid, "error", "", token))
             return
         spec = build_run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars,
-                              values=job.param_values)
+                              values=job.group_values, blank=job.group_blanks)
         self._launch(job, spec, name, sid, token)
 
     def _skip_unrunnable_head(self, job: Job) -> None:
@@ -521,6 +554,7 @@ class JobController:
                 return
             job.pipeline_queue.pop(0)
             job.pipeline_step_idx += 1
+            self._expect_values(job, step)
             self._on_output(
                 job.tab_key,
                 f"  ↳ skipped step {job.pipeline_step_idx}/{job.pipeline_total}: "
@@ -638,6 +672,7 @@ class JobController:
                         "info")
                     job.step_started[token] = self._now()
                     job.retrying[token] = f"{attempt}/{budget}"
+                    job.step_set.pop(token, None)
                     # Lets the window show the card as retrying (issue #13).
                     self._on_rename(job)
                     if job.group_size > 1:
@@ -658,6 +693,8 @@ class JobController:
                     token = job.group_pending.pop()
                 else:
                     job.group_pending.discard(token)
+                for name, value in job.step_set.pop(token, {}).items():
+                    job.step_values = stepvalues.with_value(job.step_values, name, value)
                 if job.group_size > 1:
                     self._on_step(job.tab_key, token, job.group_labels.get(token, ""),
                                   STEP_OK if status == "ok" else STEP_FAILED)

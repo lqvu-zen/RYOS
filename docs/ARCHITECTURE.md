@@ -96,6 +96,7 @@ without a display, and that is still where new logic belongs.
 | `ryos/themeform.py` | Theme-editor rules: the colour labels, which colour an advanced row shows when nothing is overridden, and the naming check (case-insensitive, since two themes differing only in case collide on disk on Windows). | yes |
 | `ryos/pipelineparams.py` | A pipeline's named parameters: the editor's `NAME=default` box read and written, which names are allowed, `resolve` (defaults with a run's values over them; an unknown name is refused), the CLI's `--param`, what an import keeps, and when the window asks. | yes |
 | `ryos/pipelinesteps.py` | How a pipeline step reads in the editor (row label, policy marks) and what reordering does; reads step rows defensively by length. | yes |
+| `ryos/stepvalues.py` | Values one step passes to later ones: the `::ryos set NAME=value` line read and refused, and what a script's file sets and uses, for the editor's marks and for the names that are empty when unset. | yes |
 | `ryos/outputpanel.py` | Where a line of output goes (its job's tab, the "all" mirror, or nowhere), when the buffer is trimmed, and the panel's wording. | yes |
 | `ryos/configio.py` | What Export, Import and Delete All ask and report, including a Delete All prompt counted from the database. | yes |
 | `ryos/traypolicy.py` | The tray and the window's life: the tooltip (`tray_title`) and menu (`tray_menu`) for a running-job snapshot, and what closing, minimising, starting minimised, quitting and a second launch each do. | yes |

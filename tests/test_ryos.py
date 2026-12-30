@@ -30,6 +30,7 @@ from ryos import quickrun as qr_mod  # noqa: E402
 from ryos import quickrun_actions as qra  # noqa: E402
 from ryos import schedule_runner  # noqa: E402
 from ryos import cardmenu, failurepatterns, grouping, pipelineparams, themes  # noqa: E402
+from ryos import stepvalues  # noqa: E402
 from ryos.jobs import RETRYING, RUNNING, live_statuses  # noqa: E402
 from ryos import selection  # noqa: E402
 from ryos import configio  # noqa: E402
@@ -12543,6 +12544,276 @@ class TestPipelineParamsReachTheSteps(unittest.TestCase):
     def test_an_empty_pipeline_keeps_its_own_refusal(self):
         self.db.set_pipeline_params(self.pid, [("TARGET", "staging")])
         self.assertEqual(self.plan({"NOPE": "1"}).refusal.title, "Empty Pipeline")
+
+
+class TestStepValueLines(unittest.TestCase):
+    def test_a_marked_line_gives_its_name_and_value(self):
+        cases = {
+            "::ryos set OUT=/tmp/a b\n": ("OUT", "/tmp/a b"),
+            "::ryos set OUT=/tmp/a": ("OUT", "/tmp/a"),
+            "\x1b[32m::ryos set OUT=green\x1b[0m\n": ("OUT", "green"),
+            "::ryos set  OUT =  spaced  \n": ("OUT", "spaced"),
+            "::ryos set OUT=k=v\n": ("OUT", "k=v"),
+            "::ryos set OUT=\n": ("OUT", ""),
+            '::ryos set OUT="q"\n': ("OUT", '"q"'),
+            "::ryos set out_2=1\n": ("out_2", "1"),
+            "::ryos set OUT=" + "x" * 32000 + "\n": ("OUT", "x" * 32000),
+        }
+        for line, (name, value) in cases.items():
+            with self.subTest(line=line[:40]):
+                self.assertEqual(stepvalues.parse_line(line), (name, value, None))
+
+    def test_any_other_line_is_ordinary_output(self):
+        for line in ("C:\\>echo ::ryos set OUT=1\n", "+ echo '::ryos set OUT=1'\n",
+                     "print ::ryos set OUT=1 to pass it on\n", "  ::ryos set OUT=1\n",
+                     "::RYOS set OUT=1\n", "::ryos settle OUT=1\n", "::ryos\n", "\n", ""):
+            with self.subTest(line=line):
+                self.assertIsNone(stepvalues.parse_line(line))
+
+    def test_a_marked_line_that_cannot_be_used_says_why(self):
+        cases = {
+            "::ryos set OUT\n": "There is no =",
+            "::ryos set\n": "There is no =",
+            "::ryos set =1\n": "name is missing",
+            "::ryos set 9x=1\n": "cannot be a name",
+            "::ryos set PATH=x\n": "Windows needs",
+            "::ryos set PythonPath=x\n": "changes how programs load",
+            "::ryos set NODE_OPTIONS=x\n": "changes how programs load",
+            "::ryos set PSModulePath=x\n": "changes how programs load",
+            "::ryos set LD_PRELOAD=x\n": "changes how programs load",
+            "::ryos set BASH_ENV=x\n": "changes how programs load",
+            "::ryos set PYTHONHOME=x\n": "changes how programs load",
+            "::ryos set PYTHONSTARTUP=x\n": "changes how programs load",
+            "::ryos set OUT=a\0b\n": "cannot be passed on",
+            "::ryos set OUT=" + "x" * 32001 + "\n": "longer than 32,000",
+        }
+        for line, words in cases.items():
+            with self.subTest(line=line[:40]):
+                _name, value, problem = stepvalues.parse_line(line)
+                self.assertEqual(value, "")
+                self.assertIn(words, problem)
+
+
+class TestStepValuesReachLaterSteps(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.pid = self.db.create_pipeline("P", "G")
+        self.reg = JobRegistry()
+        self.q = _queue.Queue()
+        self.launched = []
+        self.output = []
+        self.ctl = JobController(
+            self.reg, self.q, self.db,
+            on_output=lambda tab, text, tag, step=None: self.output.append((text, tag)),
+            on_status=lambda *a: None, on_notify=lambda *a: None,
+            on_started=lambda *a: None, on_finish=lambda *a: None,
+            on_rename=lambda *a: None,
+            launch=lambda job, spec, name, sid, token=None: self.launched.append(
+                (name, sid, token, spec.env)))
+
+    def step(self, name, body="", env_vars=None, trigger=None, **policy):
+        path = self.tmp / f"{name}.py"
+        path.write_text(body, encoding="utf-8")
+        sid = self.db.add(name, str(path), "", "python", "G", env_vars=env_vars)
+        step_id = self.db.add_pipeline_step(self.pid, sid)
+        if trigger:
+            self.db.set_step_trigger_mode(step_id, trigger)
+        if policy:
+            self.db.set_step_policy(step_id, **policy)
+
+    def start(self):
+        plan = self.ctl.plan_pipeline(self.pid, max_jobs=4, active_group="G",
+                                      candidate_groups=["G"])
+        self.job = self.ctl.new_job("pipeline", None, self.pid, "P", "G", pipeline_name="P",
+                                    pipeline_queue=plan.steps,
+                                    pipeline_total=len(plan.steps),
+                                    param_values=plan.param_values)
+        self.ctl.run_next_pipeline_step(self.job)
+
+    def latest(self, name):
+        return [entry for entry in self.launched if entry[0] == name][-1]
+
+    def say(self, name, *lines):
+        token = self.latest(name)[2]
+        for line in lines:
+            self.q.put(("stdout", self.job.job_id, line, token))
+        self.ctl.pump()
+
+    def end(self, name, *lines, status="ok"):
+        self.say(name, *lines)
+        _name, sid, token, _env = self.latest(name)
+        self.q.put(("done_tag", self.job.job_id, sid, status, "ok", "", token))
+        self.ctl.pump()
+
+    def env(self, name, *names):
+        env = self.latest(name)[3] or {}
+        wanted = {n.upper() for n in names}
+        return {k: v for k, v in env.items() if k.upper() in wanted}
+
+    def test_a_passed_value_beats_a_parameter_and_the_scripts_own_in_any_case(self):
+        self.step("one")
+        self.step("two", env_vars='{"Out": "script", "OWN": "kept"}')
+        self.db.set_pipeline_params(self.pid, [("out", "param")])
+        self.start()
+        self.assertEqual(self.env("one", "out"), {"out": "param"})
+        self.end("one", "::ryos set OUT=first\n", "::ryos set Out=last\n")
+        self.assertEqual(self.env("two", "out"), {"Out": "last"})
+        self.assertEqual(self.env("two", "own"), {"OWN": "kept"})
+
+    def test_in_a_parallel_group_the_last_to_finish_wins(self):
+        for order in (("left", "right"), ("right", "left")):
+            with self.subTest(order=order):
+                self.setUp()
+                self.step("left", retries=1)
+                self.step("right", trigger=TRIGGER_WITH)
+                self.step("after")
+                self.start()
+                self.say("left", "::ryos set A=left\n")
+                self.say("right", "::ryos set A=right\n")
+                self.end(order[0])
+                self.end(order[1])
+                self.assertEqual(self.env("after", "A"), {"A": order[1]})
+
+    def test_siblings_do_not_see_each_others_values_even_on_a_retry(self):
+        self.step("left")
+        self.step("right", trigger=TRIGGER_WITH, retries=1)
+        self.step("after")
+        self.start()
+        self.end("left", "::ryos set A=left\n")
+        self.end("right", status="error")
+        self.assertEqual(self.env("right", "A"), {})
+
+    def test_a_retried_attempts_values_are_dropped(self):
+        self.step("one", retries=1)
+        self.step("two")
+        self.db.set_pipeline_params(self.pid, [("P", "1")])
+        self.start()
+        first = self.latest("one")[3]
+        self.end("one", "::ryos set A=failed\n", "::ryos set P=failed\n", status="error")
+        self.assertEqual(len(self.launched), 2)
+        self.assertEqual(self.latest("one")[3], first)
+        self.end("one")
+        self.assertEqual(self.env("two", "A", "P"), {"P": "1"})
+
+    def test_a_failed_final_attempt_still_passes_its_values_to_a_cleanup_step(self):
+        self.step("one")
+        self.step("cleanup", run_when="on_failure")
+        self.start()
+        self.end("one", "::ryos set MADE=half.zip\n", status="error")
+        self.assertEqual(self.env("cleanup", "MADE"), {"MADE": "half.zip"})
+
+    def test_a_launcher_passes_on_what_it_printed_before_it_was_released(self):
+        self.step("server")
+        self.step("two")
+        self.step("three")
+        self.start()
+        self.say("server", "::ryos set A=before\n")
+        _name, sid, token, _env = self.latest("server")
+        self.assertTrue(self.ctl.release_launcher_step(self.job, token, sid))
+        self.say("server", "::ryos set A=after\n", "::ryos set B=after\n")
+        self.end("two")
+        self.assertEqual(self.env("three", "A", "B"), {"A": "before"})
+
+    def test_a_name_a_file_sets_but_the_run_did_not_is_empty(self):
+        self.step("one", "print('::ryos set OUT=' + x)\n")
+        self.step("skipped", "echo ::ryos set SKIPPED=1\n", run_when="on_failure")
+        self.step("two")
+        self.step("three", env_vars='{"Out": "own"}')
+        with mock.patch.dict(os.environ, {"OUT": "inherited", "SKIPPED": "inherited"}):
+            self.start()
+            self.assertIsNone(self.latest("one")[3])
+            self.end("one")
+            self.assertEqual(self.env("two", "OUT", "SKIPPED"), {"OUT": "", "SKIPPED": ""})
+            self.end("two")
+            self.assertEqual(self.env("three", "OUT"), {"Out": "own"})
+
+    def test_a_refused_line_is_shown_with_a_note_and_the_step_goes_on(self):
+        self.step("one")
+        self.step("two")
+        self.start()
+        self.output.clear()
+        self.say("one", "::ryos set PATH=x")
+        self.assertEqual(self.output[0], ("::ryos set PATH=x", None))
+        self.assertEqual(self.output[1][1], "info")
+        self.assertTrue(self.output[1][0].startswith("\n  \u21b3 value not passed on: PATH"),
+                        self.output[1])
+        self.end("one")
+        self.assertEqual(self.latest("two")[3], None)
+
+    def test_the_note_of_a_parallel_step_carries_its_prefix(self):
+        self.step("left")
+        self.step("right", trigger=TRIGGER_WITH)
+        self.start()
+        self.output.clear()
+        self.say("right", "::ryos set OUT\n")
+        note = self.output[1][0]
+        self.assertIn("value not passed on", note)
+        self.assertTrue(note.startswith(outputpanel.step_prefix("right")), note)
+
+
+class TestStepValueFlow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+
+    def step(self, name, body, trigger="after", encoding="utf-8"):
+        path = self.tmp / name
+        path.write_text(body, encoding=encoding)
+        return (0, 0, name, str(path), "", "", None, trigger)
+
+    def test_what_each_language_sets_and_reads(self):
+        steps = [
+            self.step("a.bat", "@echo ::ryos set ZIP=%CD%\\a.zip\n", trigger="with"),
+            self.step("b.ps1", 'Write-Output "::ryos set VER=1"\nWrite-Output $env:zip\n'),
+            self.step("c.py", "import os\nprint('::ryos set TAG=' + os.environ['VER'])\n"),
+            self.step("d.sh", 'echo "::ryos set URL=${TAG}/$ZIP"\n'),
+            self.step("e.js", "console.log(process.env.URL, ZIPPED, process.env.TAGS)\n"),
+            self.step("f.cmd", "echo !VER! %URL%\n"),
+        ]
+        self.assertEqual(stepvalues.flow(steps), [
+            (("ZIP",), ()),
+            (("VER",), ("ZIP",)),
+            (("TAG",), ("VER",)),
+            (("URL",), ("ZIP", "TAG")),
+            ((), ("URL",)),
+            ((), ("VER", "URL")),
+        ])
+
+    def test_a_step_does_not_use_what_a_step_beside_it_sets(self):
+        steps = [
+            self.step("a.py", "print('::ryos set A=1')\n"),
+            self.step("b.py", "print('::ryos set B=1')\n"),
+            self.step("c.py", "print('%A% %B%')\n", trigger="with"),
+            self.step("d.py", "print('%B%')\n"),
+        ]
+        self.assertEqual(stepvalues.flow(steps), [
+            (("A",), ()), (("B",), ()), ((), ("A",)), ((), ("B",))])
+        steps[2] = self.step("c.py", "print('%A% %B%')\n")
+        self.assertEqual(stepvalues.flow(steps)[2], ((), ("A", "B")))
+
+    def test_only_usable_names_are_listed(self):
+        self.assertEqual(stepvalues.names_set(
+            "::ryos set PATH=1\n::ryos set PYTHONPATH=1\n::ryos set %N%=1\n"
+            "::ryos set A=1\n::ryos set a=2\n"), ("A",))
+
+    def test_missing_binary_and_utf16_files(self):
+        self.assertEqual(stepvalues.file_text(str(self.tmp / "gone.py")), "")
+        self.assertEqual(stepvalues.file_text(str(self.tmp)), "")
+        binary = self.tmp / "tool.exe"
+        binary.write_bytes(b"MZ\0\0::ryos set A=1")
+        self.assertEqual(stepvalues.file_text(str(binary)), "")
+        wide = self.step("w.ps1", "Write-Output '::ryos set A=1'\n", encoding="utf-16")
+        self.assertEqual(stepvalues.flow([wide]), [(("A",), ())])
+
+    def test_the_marks_a_row_gets(self):
+        self.assertEqual(pipelinesteps.flow_marks(("A", "B"), ("C",)),
+                         "  \u00b7  sets A, B  \u00b7  uses C")
+        self.assertEqual(pipelinesteps.flow_marks((), ()), "")
 
 
 class TestOutputTail(unittest.TestCase):

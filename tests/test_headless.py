@@ -312,6 +312,27 @@ class TestRunningAPipeline(_Base):
             self.runner.start_pipeline(target, params={"NOPE": "1"})
         self.assertEqual(len(self.db.list_runs(pipeline_id=pid, kinds=(RUN_PIPELINE,))), 2)
 
+    def test_a_value_passes_from_step_one_to_step_three(self):
+        folder = self.tmp / "a folder"
+        folder.mkdir()
+        made = str(folder / "out.txt")
+        quiet = self.tmp / "quiet"
+        one = self.script("one", "import pathlib\n"
+                          f"if not pathlib.Path({str(quiet)!r}).exists():\n"
+                          f"    print('::ryos set OUT=' + {made!r})\n")
+        two = self.script("two", "print('middle')\n")
+        three = self.script("three", "import os\nprint('got=' + os.environ['OUT'])\n")
+        pid, _ = self.pipeline(one, two, three)
+        run = self.runner.wait(self.runner.start_pipeline(self.target(PIPELINE, pid)), 30)
+        self.assertEqual(run.status, "ok")
+        self.assertIn("::ryos set OUT=" + made, run.lines)
+        self.assertIn("got=" + made, run.lines)
+
+        quiet.write_text("x", encoding="utf-8")
+        run = self.runner.wait(self.runner.start_pipeline(self.target(PIPELINE, pid)), 30)
+        self.assertEqual(run.status, "ok")
+        self.assertIn("got=", run.lines)
+
     def test_a_scheduled_run_uses_the_defaults(self):
         marker = self.tmp / "got.txt"
         sid = self.script("write", "import os, pathlib\n"

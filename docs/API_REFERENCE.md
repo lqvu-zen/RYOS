@@ -242,6 +242,11 @@ class Job:
     Job(job_id, kind, script_id, pipeline_id, name, tab_key, group,
         pipeline_name="", pipeline_queue=None, pipeline_total=0)
 ```
+A pipeline job also holds what its steps pass on: `step_set` (step token to the
+values of the current attempt), `step_values` (committed), `unset_names` (names
+set by the files of steps already passed), and `group_values` and `group_blanks`
+(what the running group was started with).
+
 State for one running script or pipeline: identity, start time, the live
 `current_process`, a `stopped` flag, pipeline progress fields
 (`pipeline_queue`, `pipeline_step_idx`, `pipeline_total`). The window keeps

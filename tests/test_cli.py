@@ -235,6 +235,19 @@ class TestPipeline(_Base):
         self.db.set_pipeline_params(pid, [("TARGET", "staging"), ("NOTE", "")])
         return pid
 
+    def test_a_step_passes_a_path_on(self):
+        made = str(self.tmp / "a folder" / "out.txt")
+        one = self.script("one", f"print('::ryos set OUT=' + {made!r})\n")
+        two = self.script("two", "print('middle')\n")
+        three = self.script("three", "import os\nprint('got=' + os.environ['OUT'])\n")
+        pid = self.db.create_pipeline("ship", "A")
+        for sid in (one, two, three):
+            self.db.add_pipeline_step(pid, sid)
+        code, out, _ = self.ryos("pipeline", "ship")
+        self.assertEqual(code, 0)
+        self.assertIn("::ryos set OUT=" + made, out.splitlines())
+        self.assertIn("got=" + made, out.splitlines())
+
     def test_param_gives_a_value_for_this_run(self):
         pid = self.with_params()
         for argv, said in (
