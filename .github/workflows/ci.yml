@@ -5,10 +5,14 @@ on:
     branches: ["**"]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -23,7 +27,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Lint (ruff)
-        run: uvx ruff check .
+        run: uvx ruff@0.17.8 check .
 
       - name: Run tests
         # The unit tests need no display and no Qt, and manage sys.path
@@ -33,6 +37,7 @@ jobs:
   qt-smoke:
     name: qt-smoke (ubuntu, offscreen)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       # Qt's offscreen platform: real widgets and layouts, no display. The Qt
       # smoke and the launch smoke both pass on it; checks that need two real
@@ -61,9 +66,38 @@ jobs:
       - name: Session smoke (a whole working session, throwaway data)
         run: uv run python tests/session_smoke.py
 
+  qt-smoke-windows:
+    name: qt-smoke (windows, offscreen)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONIOENCODING: utf-8
+      PYTHONFAULTHANDLER: "1"
+      PYTHONUNBUFFERED: "1"
+      RYOS_NO_TOASTS: "1"
+      RYOS_NO_REGISTRY: "1"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.14"
+
+      - name: Use a temp folder without 8.3 short names
+        shell: bash
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Qt smoke
+        run: uv run --no-project --with PySide6 python tests/qt_smoke.py
+
   typecheck:
     name: typecheck (mypy, core)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
 
@@ -75,11 +109,12 @@ jobs:
       # Static type-check of the UI-free core modules; scope lives in
       # pyproject's [tool.mypy] (UI and Windows-only startup.py are excluded).
       - name: Type-check core (mypy)
-        run: uvx mypy
+        run: uvx mypy@2.5.0
 
   devflow:
     name: devflow (version bump, new comments, AI attribution, knowledge docs)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}

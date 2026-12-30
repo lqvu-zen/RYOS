@@ -299,9 +299,11 @@ One CI trap worth knowing: `--no-project` still resolves against a local
 command will not reproduce the failure.
 
 CI (`.github/workflows/ci.yml`) runs ruff and the unit suite on Ubuntu and
-Windows × Python 3.10/3.14, mypy, and the Qt, launch and session smokes
-offscreen on Ubuntu. The Frozen builds workflow (`.github/workflows/frozen.yml`,
-nightly and on demand) builds the four zips on `windows-latest` and runs
+Windows × Python 3.10/3.14, mypy, the Qt, launch and session smokes
+offscreen on Ubuntu, and the Qt smoke offscreen on Windows. `ruff` and `mypy`
+are pinned to a version there; raise the pin by hand. Dependabot
+(`.github/dependabot.yml`) proposes action updates. The Frozen builds workflow (`.github/workflows/frozen.yml`,
+nightly and on demand) builds the two zips on `windows-latest` and runs
 `release_check.py --ci`, which skips only the release-key half of `signature`
 and never writes the pass stamp, so it is never the release gate.
 See `docs/CONTRIBUTING.md` for the development workflow.
