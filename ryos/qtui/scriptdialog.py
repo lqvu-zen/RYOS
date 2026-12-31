@@ -18,7 +18,8 @@ Cancel does not undo it. Here nothing is written until Save.
 from __future__ import annotations
 
 import os
-from typing import Callable
+import re
+from typing import Callable, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QTextCursor
@@ -30,31 +31,33 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPushButton, QScrollArea, QStyle,
                                QStyledItemDelegate, QVBoxLayout, QWidget)
 
-from .. import screens, scriptform
+from .. import credentials, screens, scriptform
 from . import placement
+from .menuactions import ask_delete, secrets_to_delete
 from .widgets import ElidedLabel, button_row
 
 BODY_WIDTH = 430
 CHIPS_MAX_HEIGHT = 90
 SPACE_SM = 4
 SPACE_MD = 8
+LONGEST_WORD = 30
 
 
 class _ChipDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index) -> QSize:
         size = super().sizeHint(option, index)
-        view = self.parent()
+        view = cast(QListWidget, self.parent())
         widest = view.viewport().width() - 2 * view.spacing()
         return QSize(min(size.width(), widest), size.height())
 
 
 class _PresetChips(QListWidget):
-    def __init__(self, on_resized: Callable[[], None]):
+    def __init__(self, name: str, on_resized: Callable[[], None]):
         super().__init__()
         self._on_resized = on_resized
         self._fitting = False
         self.setObjectName("presetChips")
-        self.setAccessibleName("Presets")
+        self.setAccessibleName(name)
         self.setFlow(QListView.Flow.LeftToRight)
         self.setWrapping(True)
         self.setResizeMode(QListView.ResizeMode.Adjust)
@@ -86,14 +89,77 @@ class _PresetChips(QListWidget):
             self._on_resized()
 
 
+def _breakable(text: str) -> str:
+    return re.sub(rf"(\S{{{LONGEST_WORD}}})(?=\S)", "\\1\u200b", text)
+
+
+class SecretDialog(QDialog):
+    def __init__(self, parent: QWidget | None, keep: Callable[[str, str], None],
+                 name: str | None = None, note: str | None = None):
+        super().__init__(parent)
+        self._keep = keep
+        self._name = name
+        self.warn: Callable[[str, str], object] = \
+            lambda title, text: QMessageBox.warning(self, title, text)
+        self.setWindowTitle("Add Secret" if name is None else "Replace Secret")
+        self.setMinimumWidth(BODY_WIDTH)
+
+        col = QVBoxLayout(self)
+        form = ScriptDialog._labels_above()
+        col.addLayout(form)
+        self.e_value = QLineEdit()
+        self.e_value.setEchoMode(QLineEdit.EchoMode.Password)
+        self.e_value.setAccessibleName("Value")
+        self.e_name = QLineEdit() if name is None else None
+        if self.e_name is not None:
+            self.e_name.setAccessibleName("Name")
+        self._first = self.e_name or self.e_value
+        ScriptDialog._add_field(form, "Name:", self.e_name or QLabel(name))
+        ScriptDialog._add_field(form, "Value:", self.e_value)
+        ScriptDialog._add_hint(form, scriptform.SECRET_VALUE_HINT)
+        if note is not None:
+            ScriptDialog._add_hint(form, _breakable(note))
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.keep_button = buttons.addButton(
+            "Add" if name is None else "Replace",
+            QDialogButtonBox.ButtonRole.AcceptRole)
+        self.keep_button.setDefault(True)
+        buttons.accepted.connect(self.keep)
+        buttons.rejected.connect(self.reject)
+        col.addWidget(buttons)
+        self._first.setFocus()
+
+    def keep(self) -> bool:
+        name = self.e_name.text().strip() if self.e_name is not None else self._name or ""
+        try:
+            self._keep(name, self.e_value.text())
+        except ValueError as refusal:
+            reason = str(refusal)
+            about_value = reason == credentials.value_problem(self.e_value.text())
+            self.warn(self.windowTitle(), reason)
+            (self.e_value if about_value else self._first).setFocus()
+            return False
+        self.accept()
+        return True
+
+    def done(self, result: int) -> None:
+        self.e_value.setText("")
+        super().done(result)
+
+
 class ScriptDialog(QDialog):
     """Add a script, or edit one and its presets."""
 
     def __init__(self, parent: QWidget | None = None, *, db,
                  script_id: int | None = None, default_group: str = "",
                  on_save: Callable[[], None] | None = None,
-                 path_exists: Callable[[str], bool] | None = None):
+                 path_exists: Callable[[str], bool] | None = None,
+                 secrets: credentials.Store = credentials.NoStore()):
         super().__init__(parent)
+        self._store = secrets
+        self._edits = credentials.SecretEdits(
+            credentials.states(db, secrets, script_id) if script_id else None)
         self.db = db
         self.script_id = script_id
         self._on_save = on_save
@@ -103,16 +169,21 @@ class ScriptDialog(QDialog):
         self._relative = False       # the path box in use (scriptform.shows_relative)
         self.setWindowTitle("Edit Script" if script_id else "Add Script")
 
-        self.warn: Callable[[str, str], None] = \
+        self.warn: Callable[[str, str], object] = \
             lambda title, text: QMessageBox.warning(self, title, text)
         self.ask_yes_no: Callable[[str, str], bool] = \
             lambda title, text: QMessageBox.question(self, title, text) == \
             QMessageBox.StandardButton.Yes
+        self.ask_delete: Callable[[str, str, str], bool | None] = \
+            lambda title, question, offer: ask_delete(self, title, question, offer)
+        self.ask_secret: Callable[[Callable[[str, str], None], str | None, str | None],
+                                  bool] = self._ask_secret
         self.ask_text: Callable[[str, str, str], str | None] = self._ask_text
         self.ask_file: Callable[[str], str | None] = self._ask_file
         self.ask_dir: Callable[[str], str | None] = self._ask_dir
 
         col = QVBoxLayout(self)
+        self._col = col
         body = QWidget()
         self._body_col = QVBoxLayout(body)
         self._body_col.setContentsMargins(0, 0, 0, 0)
@@ -143,7 +214,7 @@ class ScriptDialog(QDialog):
         params_row, add_button = self._with_button(self.e_params, "+ Preset", self.add_preset)
         self._add_field(form, "Parameters:", params_row, self.e_params)
 
-        self.presets = _PresetChips(self._fit)
+        self.presets = _PresetChips("Presets", self._fit)
         self.presets.itemDoubleClicked.connect(lambda _item: self.use_preset())
         preset_buttons = QHBoxLayout()
         chip_buttons = []
@@ -188,7 +259,7 @@ class ScriptDialog(QDialog):
         header.addStretch(0)
         self._body_col.addLayout(header)
 
-        self.advanced = QWidget()
+        self.advanced: QWidget = QWidget()
         more = self._labels_above(self.advanced)
         more.setContentsMargins(0, 0, 0, 0)
         self._forms = (form, more)
@@ -212,6 +283,33 @@ class ScriptDialog(QDialog):
         self.t_env.setTabChangesFocus(True)
         self._add_field(more, "Environment:", self.t_env)
         self._add_hint(more, scriptform.ENV_HINT)
+
+        self.can_keep_secrets = not isinstance(secrets, credentials.NoStore)
+        self.secrets = _PresetChips("Secrets", self._fit)
+        self.secrets.itemDoubleClicked.connect(lambda _item: self.replace_secret())
+        self.secrets.itemSelectionChanged.connect(self._on_secret_chosen)
+        self.add_secret_button = QPushButton("Add secret…")
+        self.add_secret_button.clicked.connect(self.add_secret)
+        self.add_secret_button.setEnabled(self.can_keep_secrets)
+        self.replace_secret_button = QPushButton("Replace…")
+        self.replace_secret_button.clicked.connect(self.replace_secret)
+        self.remove_secret_button = QPushButton("Remove")
+        self.remove_secret_button.clicked.connect(self.remove_secret)
+        secret_stops = [self.secrets, self.add_secret_button,
+                        self.replace_secret_button, self.remove_secret_button]
+        secret_buttons = QHBoxLayout()
+        for stop in secret_stops[1:]:
+            secret_buttons.addWidget(stop)
+        secret_buttons.addStretch(1)
+        self._secret_box = QWidget()
+        secret_col = QVBoxLayout(self._secret_box)
+        secret_col.setContentsMargins(0, 0, 0, 0)
+        secret_col.setSpacing(SPACE_SM)
+        secret_col.addWidget(self.secrets)
+        secret_col.addLayout(secret_buttons)
+        self._add_field(more, scriptform.SECRETS_FIELD, self._secret_box, self.secrets)
+        self._add_hint(more, scriptform.SECRETS_HINT if self.can_keep_secrets
+                       else credentials.NEEDS_WINDOWS)
 
         self.launcher = QCheckBox(scriptform.LAUNCHER_LABEL)
         more.addRow(self.launcher)
@@ -253,12 +351,12 @@ class ScriptDialog(QDialog):
                  self.e_params, add_button, self.presets, *chip_buttons,
                  self.e_group, self.temp_param, self.advanced_button,
                  self.e_interp, self.e_workdir, workdir_browse, self.t_env,
-                 self.launcher, self.t_fail_on, self.fail_on_common,
+                 *secret_stops, self.launcher, self.t_fail_on, self.fail_on_common,
                  self.delete_button,
                  buttons.button(QDialogButtonBox.StandardButton.Save),
                  buttons.button(QDialogButtonBox.StandardButton.Cancel)]
-        stops = [w for w in stops if w is not None]
-        for first, second in zip(stops, stops[1:]):
+        order = [w for w in stops if w is not None]
+        for first, second in zip(order, order[1:]):
             QWidget.setTabOrder(first, second)
 
         self._fitted_on_show = False
@@ -293,6 +391,7 @@ class ScriptDialog(QDialog):
     @staticmethod
     def _add_hint(form: QFormLayout, text: str) -> None:
         hint = QLabel(text)
+        hint.setTextFormat(Qt.TextFormat.PlainText)
         hint.setObjectName("cardPath")
         hint.setWordWrap(True)
         form.addRow(hint)
@@ -330,15 +429,16 @@ class ScriptDialog(QDialog):
     def _fit(self, shrink: bool = False) -> None:
         self._relayout()
         shown = self.isVisible()
-        margins = self.layout().contentsMargins()
+        margins = self._col.contentsMargins()
         width = self.width() if shown else self._start_width
         inner = width - margins.left() - margins.right()
         content = (self._body_col.totalHeightForWidth(inner)
                    if self._body_col.hasHeightForWidth()
                    else self._body_col.totalSizeHint().height())
-        height = (margins.top() + content + self.layout().spacing()
+        height = (margins.top() + content + self._col.spacing()
                   + self._footer.sizeHint().height() + margins.bottom())
-        anchor = self if shown or self.parentWidget() is None else self.parentWidget().window()
+        parent = self.parentWidget()
+        anchor = self if shown or parent is None else parent.window()
         centre = anchor.frameGeometry().center()
         area = placement.work_area_at(centre.x(), centre.y())
         frame = self.frameGeometry().height() - self.height() if shown else 0
@@ -380,6 +480,7 @@ class ScriptDialog(QDialog):
         self.fail_on_common.setChecked(form.fail_on_common)
         self._presets = list(form.presets)
         self._fill_presets()
+        self._fill_secrets()
         # Setting the group last converts the path into its relative form.
         self.e_group.setCurrentText(form.group)
         self.refresh_path_inputs()
@@ -488,6 +589,51 @@ class ScriptDialog(QDialog):
             del self._presets[idx]
             self._fill_presets()
 
+    def _fill_secrets(self, choose: str | None = None) -> None:
+        self.secrets.clear()
+        for name in self._edits.names:
+            item = QListWidgetItem(self._edits.label(name))
+            item.setData(Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(item.text())
+            self.secrets.addItem(item)
+            if name == choose:
+                self.secrets.setCurrentItem(item)
+        self.secrets.setVisible(bool(self._edits.names))
+        self._on_secret_chosen()
+        self.secrets.fit_height()
+        self._fit()
+
+    def _chosen_secret(self) -> str | None:
+        chosen = self.secrets.selectedItems()
+        return chosen[0].data(Qt.ItemDataRole.UserRole) if chosen else None
+
+    def _on_secret_chosen(self) -> None:
+        chosen = self._chosen_secret() is not None
+        self.replace_secret_button.setEnabled(chosen and self.can_keep_secrets)
+        self.remove_secret_button.setEnabled(chosen)
+
+    def add_secret(self) -> None:
+        if self.can_keep_secrets and self.ask_secret(self._edits.add, None, None):
+            self._fill_secrets(self._edits.names[-1])
+
+    def replace_secret(self) -> None:
+        name = self._chosen_secret()
+        if name is None or not self.can_keep_secrets:
+            return
+        note = None
+        if self.script_id and self._edits.shares_key(name):
+            note = credentials.shared_note(
+                credentials.also_used_by(self.db, self.script_id, name))
+        if self.ask_secret(self._edits.replace, name, note):
+            self._fill_secrets(name)
+
+    def remove_secret(self) -> None:
+        name = self._chosen_secret()
+        if name is not None:
+            self._edits.remove(name)
+            self.add_secret_button.setFocus()
+            self._fill_secrets()
+
     # -- saving ----------------------------------------------------------------------
     def check(self) -> scriptform.Check:
         """The verdict on what is currently entered."""
@@ -508,7 +654,8 @@ class ScriptDialog(QDialog):
             detached=self.launcher.isChecked(), work_dir=self.e_workdir.text(),
             env_text=self.t_env.toPlainText(), presets=list(self._presets),
             fail_on_text=self.t_fail_on.toPlainText(),
-            fail_on_common=self.fail_on_common.isChecked())
+            fail_on_common=self.fail_on_common.isChecked(),
+            secrets=self._edits.names)
 
     def save(self) -> bool:
         verdict = self.check()
@@ -523,10 +670,28 @@ class ScriptDialog(QDialog):
                                                               verdict.message):
             return False
         self.script_id = scriptform.save_form(self.db, self.script_id, self.form())
+        problem = self._edits.apply(self.db, self._store, self.script_id)
         if self._on_save is not None:
             self._on_save()
+        if problem is not None:
+            self.warn(credentials.TITLE, problem)
+            if self._edits.pending:
+                self._go_to_unsaved_secret(self._edits.waiting[0])
+                return False
         self.accept()
         return True
+
+    def done(self, result: int) -> None:
+        self._edits.clear()
+        super().done(result)
+
+    def _go_to_unsaved_secret(self, name: str) -> None:
+        self.setWindowTitle("Edit Script")
+        self._fill_secrets(name)
+        self.set_advanced(True)
+        self.secrets.setFocus()
+        self._relayout()
+        self.scroll_area.ensureWidgetVisible(self.secrets)
 
     def _go_to_missing_field(self) -> None:
         if not self.e_name.text().strip():
@@ -550,16 +715,31 @@ class ScriptDialog(QDialog):
         self.scroll_area.ensureWidgetVisible(self.t_fail_on, 0, self.t_fail_on.height())
 
     def delete(self) -> bool:
-        if not self.script_id or not self.ask_yes_no(
-                *scriptform.delete_prompt(self.db.pipelines_using([self.script_id]))):
+        if not self.script_id:
+            return False
+        secrets = secrets_to_delete(
+            scriptform.delete_prompt(self.db.pipelines_using([self.script_id])),
+            credentials.only_used_by(self.db, self._store, [self.script_id]),
+            self.ask_yes_no, self.ask_delete)
+        if secrets is None:
             return False
         self.db.delete(self.script_id)
+        problem = credentials.discard_unused(self.db, self._store, secrets)
         if self._on_save is not None:
             self._on_save()
+        if problem is not None:
+            self.warn(credentials.TITLE, problem)
         self.accept()
         return True
 
     # -- the real prompts -------------------------------------------------------------
+    def _ask_secret(self, keep: Callable[[str, str], None], name: str | None,
+                    note: str | None) -> bool:
+        dlg = SecretDialog(self, keep, name, note)
+        kept = dlg.exec() == QDialog.DialogCode.Accepted
+        dlg.deleteLater()
+        return kept
+
     def _ask_text(self, title: str, prompt: str, initial: str) -> str | None:
         text, ok = QInputDialog.getText(self, title, prompt, text=initial)
         return text if ok else None

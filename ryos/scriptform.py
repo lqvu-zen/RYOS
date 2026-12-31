@@ -142,6 +142,10 @@ INTERPRETER_HINT = "Leave blank for auto-detection, or pick a preset"
 TEMP_PARAM_LABEL = "Ask for a temporary parameter on each run (not saved)"
 LAUNCHER_LABEL = "Launcher — opens an app/project; don't keep in Running"
 ENV_HINT = "One KEY=value per line; blank to inherit only the system environment"
+SECRETS_FIELD = "Secrets:"
+SECRETS_HINT = ("Given to the script as environment variables and kept in Windows "
+                "Credential Manager. Changes apply when you save.")
+SECRET_VALUE_HINT = "RYOS never shows it again."
 DELETE_PROMPT = ("Delete", "Delete this script?")
 FAIL_ON_TITLE = "Failure patterns"
 FAIL_ON_FIELD = "Failure patterns:"
@@ -168,6 +172,7 @@ def _advanced_parts(form: "ScriptForm") -> list[str]:
         (form.interpreter.strip(), "interpreter"),
         (form.work_dir.strip(), "working folder"),
         (variables, _counted(variables, "environment variable")),
+        (len(form.secrets), _counted(len(form.secrets), "secret")),
         (form.detached, "launcher"),
         (patterns, _counted(patterns, "failure pattern")),
         (form.fail_on_common, "common failure patterns"),
@@ -269,6 +274,7 @@ class ScriptForm:
     presets: list = field(default_factory=list)     # [(label, params)]
     fail_on_text: str = ""
     fail_on_common: bool = False
+    secrets: tuple[str, ...] = ()
 
 
 def load_form(db, script_id: "int | None", default_group: str = "") -> ScriptForm:
@@ -286,11 +292,13 @@ def load_form(db, script_id: "int | None", default_group: str = "") -> ScriptFor
         temp_param=bool(temp_param), detached=bool(db.is_detached(script_id)),
         work_dir=work_dir or "", env_text=format_env_text(env_vars),
         presets=[(label, p) for _pid, label, p in db.list_param_presets(script_id)],
-        fail_on_text=text_from_patterns(patterns), fail_on_common=use_common)
+        fail_on_text=text_from_patterns(patterns), fail_on_common=use_common,
+        secrets=tuple(db.script_secrets(script_id)))
 
 
 def save_form(db, script_id: "int | None", form: ScriptForm) -> int:
-    """Write ``form``; returns the script's id (new when it was an add).
+    """Write ``form``; returns the script's id (new when it was an add). Its
+    secrets are not written here: they are `credentials.SecretEdits`' to apply.
 
     Environment is stored as JSON, and as "" rather than None on update:
     None means "leave untouched", which would make clearing it impossible.

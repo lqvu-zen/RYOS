@@ -49,6 +49,8 @@ uv run ryos edit <script> ... | remove <script>
 uv run ryos list --group <group>                     # only what is in that group
 uv run ryos preset add|remove <script> <label> [--params="..."] | history [<script>] [--json]
 uv run ryos history <item> --stats [--pipeline] [--json]   # success rate, usual time, step that fails most
+uv run ryos secret set <script> <NAME>    # asks for the value at a hidden prompt; never an argument
+uv run ryos secret remove <script> <NAME> [--yes] | secret list <script> [--json]
 uv run ryos verify <zip>         # a zip downloaded by hand; SHA256SUMS.txt and its .sig beside it
 uv run ryos update [--rollback] [--yes]   # install the newer release (or go back) once it ends; refused from source
 ```
@@ -95,7 +97,7 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | Runs with no window (CLI engine)               | `ryos/headless.py`      |
 | Live records of command-line runs, for the window | `ryos/liveruns.py`   |
 | Command line: `ryos list / run / pipeline`     | `ryos/cli.py`           |
-| `ryos-cli add/edit/remove/preset` rules        | `ryos/manage.py`        |
+| `ryos-cli add/edit/remove/preset/secret` rules | `ryos/manage.py`        |
 | Recurring schedules (pure, naive local time)   | `ryos/scheduling.py`    |
 | Firing due schedules (shared sweep)            | `ryos/schedule_runner.py` |
 | Run-history formatting                         | `ryos/history.py`       |

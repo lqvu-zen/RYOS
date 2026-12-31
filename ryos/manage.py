@@ -1,5 +1,5 @@
 """Managing scripts without the window: what `ryos-cli add`, `edit`,
-`remove` and `preset` do, toolkit-free.
+`remove`, `preset` and `secret` do, toolkit-free.
 
 The script dialog's own rules decide: `scriptform.validate` and
 `scriptform.name_from_path`, the interpreter left blank for detection at run
@@ -19,8 +19,9 @@ the terminal.
 from __future__ import annotations
 
 import os
+from typing import Mapping
 
-from . import scriptform
+from . import credentials, scriptform
 from .db import ScriptDB
 from .failurepatterns import bad_pattern
 from .headless import PIPELINE, SCRIPT, Target
@@ -140,12 +141,49 @@ def rules_summary(patterns, common: bool) -> str:
     return f"Failure patterns: {listed or 'none'}."
 
 
-def remove_script(db: ScriptDB, target: Target) -> None:
+def remove_script(db: ScriptDB, target: Target,
+                  store: credentials.Store = credentials.NoStore(),
+                  secrets: Mapping[str, str] | None = None) -> tuple[list[str], str | None]:
     """Delete a script, with its presets, schedule and pipeline steps (as the
-    window's Delete does); its run history stays."""
+    window's Delete does); its run history stays. Then the stored ``secrets``
+    (key -> name) nothing uses any more: (the names deleted, the problem)."""
     if not db.get(target.item_id):
         raise ManageError(f"{target.ref!r} is gone.")
     db.delete(target.item_id)
+    if not secrets:
+        return [], None
+    problem = credentials.discard_unused(db, store, secrets)
+    used = {key for _sid, _script, _name, key in db.secret_references()}
+    return ([] if problem else [name for key, name in secrets.items() if key not in used],
+            problem)
+
+
+def set_secret(db: ScriptDB, store: credentials.Store, target: Target, name: str,
+               value: str) -> None:
+    try:
+        credentials.set_secret(db, store, target.item_id, name, value)
+    except (ValueError, credentials.CredentialError) as e:
+        raise ManageError(str(e)) from None
+
+
+def require_secret(db: ScriptDB, target: Target, name: str) -> str:
+    names = list(db.script_secrets(target.item_id))
+    for own in names:
+        if own.upper() == name.upper():
+            return own
+    raise ManageError(f"{target.ref!r} has no secret of that name "
+                      f"(it has: {', '.join(names) or 'none'}).")
+
+
+def remove_secret(db: ScriptDB, store: credentials.Store, target: Target,
+                  name: str) -> tuple[list[str], str | None]:
+    return credentials.remove_secret(db, store, target.item_id,
+                                     require_secret(db, target, name))
+
+
+def secret_rows(db: ScriptDB, store: credentials.Store,
+                target: Target) -> list[tuple[str, str]]:
+    return list(credentials.states(db, store, target.item_id).items())
 
 
 def pipelines_using(db: ScriptDB, target: Target) -> list[str]:

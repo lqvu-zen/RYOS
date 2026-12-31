@@ -159,13 +159,15 @@ local time; the scheduling maths itself lives in `ryos.scheduling`.
 | `set_failure_rules(script_id, patterns, use_common)` | — | Replaces the script's failure patterns and its common-set tick, in one transaction. |
 | `script_secrets(script_id)` | `dict[str, str]` | The secrets the script refers to: variable name to an opaque key in the store (`ryos/credentials.py`). Never a value. |
 | `set_script_secret(script_id, name, key)` | — | Points `name` at `key`, replacing the name in whatever case it was written. |
+| `remove_script_secret(script_id, name)` | — | Forgets one reference, in any case. The stored value stays: `credentials.remove_secret` also deletes it when nothing else uses it. |
+| `secret_references()` | `list[tuple[int, str, str, str]]` | Every reference: `(script_id, script_name, secret_name, key)`. Who shares a secret, and what a delete leaves unused, is worked out from it in `ryos/credentials.py`. |
 
 ### Export / import
 
 | Method | Returns | Notes |
 | --- | --- | --- |
-| `export_to_file(path, group_name=None)` | — | JSON of groups/scripts/pipelines/presets; one group or all. Payload version **8**, which added each pipeline's parameters. |
-| `import_from_file(path, replace=False)` | `tuple[int, int]` | `(scripts_imported, pipelines_imported)`. `replace=True` overwrites matching groups; merge skips duplicate paths. A file without pipeline parameters imports with none; unusable ones are dropped. |
+| `export_to_file(path, group_name=None)` | — | JSON of groups/scripts/pipelines/presets; one group or all. Payload version **9**, which added the names of each script's secrets (never a value or a key). |
+| `import_from_file(path, replace=False)` | `tuple[int, int]` | `(scripts_imported, pipelines_imported)`. `replace=True` overwrites matching groups; merge skips duplicate paths. A file without pipeline parameters imports with none; unusable ones are dropped. So with secret names: each becomes a reference with no value yet, except that `replace=True` keeps the key of a script with the same group, path and name, when the file has as many such scripts as the database and those all held the same secrets. |
 
 ---
 

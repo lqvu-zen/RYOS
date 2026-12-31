@@ -19,7 +19,7 @@ import re
 import sys
 import threading
 import uuid
-from typing import TYPE_CHECKING, Iterable, Protocol
+from typing import TYPE_CHECKING, Iterable, Mapping, Protocol
 
 from . import pipelineparams
 from .failurepatterns import _ANSI, strip_ansi
@@ -32,6 +32,15 @@ MAX_BYTES = 2560
 MIN_CHARS = 4
 NOT_FOUND = 1168
 REFUSED_TITLE = "Secret Missing"
+TITLE = "Secrets"
+NEEDS_WINDOWS = "Secrets need Windows Credential Manager."
+
+SET = "set"
+MISSING = "missing"
+CHANGED = "changed"
+UNREADABLE = "unreadable"
+STATE_WORDS = {SET: "set", MISSING: "missing", CHANGED: "changed outside RYOS",
+               UNREADABLE: "cannot be read"}
 
 _NEWLINE = re.compile(r"\r\n|\r|\n")
 _OTHER_ENCODINGS = ("utf-8", "oem", "utf-16-le")
@@ -80,10 +89,10 @@ class NoStore:
         return None
 
     def write(self, key: str, value: str, label: str) -> None:
-        raise CredentialError("Secrets need Windows Credential Manager.")
+        raise CredentialError(NEEDS_WINDOWS)
 
     def delete(self, key: str) -> bool:
-        raise CredentialError("Secrets need Windows Credential Manager.")
+        raise CredentialError(NEEDS_WINDOWS)
 
     def keys(self) -> list[str]:
         return []
@@ -151,7 +160,7 @@ def _decoded(blob: bytes) -> str | None:
 
 def _windows_api() -> Api:
     if sys.platform != "win32":
-        raise CredentialError("Secrets need Windows Credential Manager.")
+        raise CredentialError(NEEDS_WINDOWS)
     import ctypes
     from ctypes import wintypes
 
@@ -235,6 +244,12 @@ def _visible_lines(value: str) -> list[str]:
     return _lines(strip_ansi(value))
 
 
+def name_problem(name: str) -> str | None:
+    if not name.strip():
+        return "The name is missing."
+    return pipelineparams.name_problem(name)
+
+
 def value_problem(value: str) -> str | None:
     """Why ``value`` cannot be a secret, or None."""
     if not value:
@@ -255,11 +270,14 @@ def value_problem(value: str) -> str | None:
 
 def set_secret(db: ScriptDB, store: Store, script_id: int, name: str, value: str) -> None:
     """Store ``value`` as the script's secret ``name``. ValueError when either
-    cannot be used, CredentialError when the store fails. The store is written
-    first, so the database never refers to a value that was not saved."""
-    problem = pipelineparams.name_problem(name) or value_problem(value)
+    cannot be used or the script is gone, CredentialError when the store fails.
+    The store is written first, so the database never refers to a value that was
+    not saved."""
+    problem = name_problem(name) or value_problem(value)
     if problem is not None:
         raise ValueError(problem)
+    if not db.get(script_id):
+        raise ValueError("The script is gone.")
     known = {own.upper(): key for own, key in db.script_secrets(script_id).items()}
     key = known.get(name.upper()) or uuid.uuid4().hex
     store.write(key, value, name)
@@ -282,6 +300,190 @@ def resolve(db: ScriptDB, store: Store, script_id: int) -> tuple[dict[str, str],
                         "Set it again.")
         values[name] = value
     return values, None
+
+
+def states(db: ScriptDB, store: Store, script_id: int) -> dict[str, str]:
+    return {name: _state(store, key) for name, key in db.script_secrets(script_id).items()}
+
+
+def _state(store: Store, key: str) -> str:
+    try:
+        return MISSING if store.read(key) is None else SET
+    except ChangedOutside:
+        return CHANGED
+    except CredentialError:
+        return UNREADABLE
+
+
+def missing_in(db: ScriptDB, store: Store,
+               script_ids: Iterable[int]) -> list[tuple[str, list[str]]]:
+    wanted = set(script_ids)
+    found: dict[int, tuple[str, list[str]]] = {}
+    for script_id, script_name, name, key in db.secret_references():
+        if script_id in wanted and _state(store, key) == MISSING:
+            found.setdefault(script_id, (script_name, []))[1].append(name)
+    return list(found.values())
+
+
+def also_used_by(db: ScriptDB, script_id: int, name: str) -> list[str]:
+    references = db.secret_references()
+    shared = {key for sid, _script, own, key in references
+              if sid == script_id and own.upper() == name.upper()}
+    return [script for sid, script, _own, key in references
+            if key in shared and sid != script_id]
+
+
+def quoted_names(names: list[str]) -> str:
+    quoted = [f"'{name}'" for name in names]
+    if len(quoted) > 3:
+        return f"{', '.join(quoted[:3])} and {len(quoted) - 3} more"
+    if len(quoted) < 2:
+        return "".join(quoted)
+    return f"{', '.join(quoted[:-1])} and {quoted[-1]}"
+
+
+def shared_note(others: list[str]) -> str | None:
+    if not others:
+        return None
+    they = "It gets" if len(others) == 1 else "They get"
+    return f"Also used by {quoted_names(others)}. {they} the new value too."
+
+
+def only_used_by(db: ScriptDB, store: Store, script_ids: Iterable[int]) -> dict[str, str]:
+    going = set(script_ids)
+    references = db.secret_references()
+    staying = {key for sid, _script, _name, key in references if sid not in going}
+    found: dict[str, str] = {}
+    for sid, _script, name, key in references:
+        if sid in going and key not in staying:
+            found.setdefault(key, name)
+    return _held_in(store, found)
+
+
+def no_longer_used(db: ScriptDB, store: Store, keys: Mapping[str, str]) -> dict[str, str]:
+    used = {key for _sid, _script, _name, key in db.secret_references()}
+    return _held_in(store, {key: name for key, name in keys.items() if key not in used})
+
+
+def _held_in(store: Store, found: dict[str, str]) -> dict[str, str]:
+    if not found:
+        return {}
+    try:
+        held = set(store.keys())
+    except CredentialError:
+        return found
+    return {key: name for key, name in found.items() if key in held}
+
+
+def discard_unused(db: ScriptDB, store: Store, keys: Mapping[str, str]) -> str | None:
+    used = {key for _sid, _script, _name, key in db.secret_references()}
+    left: list[str] = []
+    why = ""
+    for key, name in keys.items():
+        if key in used:
+            continue
+        try:
+            store.delete(key)
+        except CredentialError as e:
+            left.append(name)
+            why = str(e)
+    if not left:
+        return None
+    which = f"The secret {left[0]}" if len(left) == 1 else f"The secrets {', '.join(left)}"
+    return f"{which} could not be deleted from Windows Credential Manager: {why}"
+
+
+class SecretEdits:
+    def __init__(self, held: Mapping[str, str] | None = None) -> None:
+        self._held = dict(held or {})
+        self._removed: list[str] = []
+        self._values: dict[str, str] = {}
+
+    def __repr__(self) -> str:
+        return f"SecretEdits({', '.join(self.label(name) for name in self.names)})"
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        kept = [name for name in self._held if name not in self._removed]
+        return tuple(kept + [name for name in self._values if name not in kept])
+
+    @property
+    def pending(self) -> bool:
+        return bool(self._removed or self._values)
+
+    def _known(self, name: str) -> str | None:
+        return next((own for own in self.names if own.upper() == name.upper()), None)
+
+    @property
+    def waiting(self) -> tuple[str, ...]:
+        return tuple(self._values)
+
+    def shares_key(self, name: str) -> bool:
+        return name in self._held and name not in self._removed
+
+    def label(self, name: str) -> str:
+        if name in self._values:
+            return f"{name} (new value)"
+        state = self._held.get(name, SET)
+        return name if state == SET else f"{name} ({STATE_WORDS[state]})"
+
+    def add(self, name: str, value: str) -> None:
+        problem = name_problem(name)
+        if problem is None and self._known(name) is not None:
+            problem = f"There is already a secret {self._known(name)}. Use Replace."
+        problem = problem or value_problem(value)
+        if problem is not None:
+            raise ValueError(problem)
+        self._values[name] = value
+
+    def replace(self, name: str, value: str) -> None:
+        own = self._known(name)
+        problem = f"There is no secret {name}." if own is None else value_problem(value)
+        if own is None or problem is not None:
+            raise ValueError(problem)
+        self._values[own] = value
+
+    def remove(self, name: str) -> None:
+        own = self._known(name)
+        if own is None:
+            return
+        self._values.pop(own, None)
+        if own in self._held and own not in self._removed:
+            self._removed.append(own)
+
+    def apply(self, db: ScriptDB, store: Store, script_id: int) -> str | None:
+        problems: list[str] = []
+        for name in list(self._removed):
+            _others, problem = remove_secret(db, store, script_id, name)
+            self._removed.remove(name)
+            self._held.pop(name, None)
+            if problem is not None:
+                problems.append(problem)
+        for name, value in list(self._values.items()):
+            try:
+                set_secret(db, store, script_id, name, value)
+            except (CredentialError, ValueError) as e:
+                problems.append(f"The script was saved, but the secret {name} was not: {e}")
+                break
+            del self._values[name]
+            self._held[name] = SET
+        return "\n\n".join(problems) or None
+
+    def clear(self) -> None:
+        self._values.clear()
+        self._removed.clear()
+
+
+def remove_secret(db: ScriptDB, store: Store, script_id: int,
+                  name: str) -> tuple[list[str], str | None]:
+    key = next((key for own, key in db.script_secrets(script_id).items()
+                if own.upper() == name.upper()), None)
+    if key is None:
+        return [], None
+    db.remove_script_secret(script_id, name)
+    problem = discard_unused(db, store, {key: name})
+    return [script for _sid, script, _own, used in db.secret_references()
+            if used == key], problem
 
 
 def _as_read(needle: str, written: str, read: str) -> str:

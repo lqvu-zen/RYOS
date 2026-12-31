@@ -10,6 +10,8 @@ the window.
     ryos remove <script> [--yes]
     ryos list --group G                       (only that group)
     ryos preset add <script> <label> --params="..."   |   ryos preset remove <script> <label>
+    ryos secret set <script> <NAME>           (asks for the value; never write it here)
+    ryos secret remove <script> <NAME> [--yes]   |   ryos secret list <script> [--json]
     ryos history [<script>] [--pipeline] [--limit N] [--stats] [--json]
     ryos version [--check]
     ryos verify <zip>                         (a zip downloaded by hand, with SHA256SUMS.txt and its .sig beside it)
@@ -41,13 +43,18 @@ found, ambiguous, no such preset, missing file...), 130 interrupted. With
 from __future__ import annotations
 
 import argparse
+import contextlib
+import getpass
+import io
 import json
 import os
 import sys
+import time
+import warnings
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
-from . import __version__, buildinfo, credentials, manage, pipelineparams, stats
+from . import __version__, buildinfo, cardmenu, credentials, manage, pipelineparams, stats
 from . import history as runhistory
 from . import runoutput
 from .db import SOURCE_CLI, NewerDatabaseError, ScriptDB
@@ -56,7 +63,7 @@ from .headless import (PIPELINE, SCRIPT, TIMEOUT, HeadlessError, HeadlessRunner,
 from .jobs import STOPPED
 
 COMMANDS = ("list", "run", "pipeline",
-            "add", "edit", "remove", "preset", "history", "version",
+            "add", "edit", "remove", "preset", "secret", "history", "version",
             "verify", "update")
 HIDDEN_COMMANDS = ("apply-update",)
 REMOVED_COMMANDS = {
@@ -65,6 +72,19 @@ REMOVED_COMMANDS = {
            "your scripts.",
     "expose": "`expose` was removed in RYOS 2.4 together with MCP.",
 }
+
+SECRET_USAGE = (
+    "ryos: that is not a secret command. Use one of:\n"
+    "  ryos-cli secret set <script> <NAME>\n"
+    "  ryos-cli secret remove <script> <NAME> [--yes]\n"
+    "  ryos-cli secret list <script> [--json]\n"
+    "RYOS asks for the value; never write it on the command line.")
+VALUE_ON_THE_LINE = ("Give only the secret's name: RYOS asks for the value, so it never "
+                     "stays in the terminal's history.")
+SECRET_NEEDS_TERMINAL = ("Setting a secret needs you at a terminal that can hide what you "
+                         "type: run it in one, or set it in the window.")
+MORE_THAN_ONE_LINE = ("The value has more than one line, which cannot be typed here. "
+                      "Set it in the window: the script's dialog, under Advanced.")
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -177,6 +197,21 @@ def _parser() -> argparse.ArgumentParser:
     pr.add_argument("ref", metavar="SCRIPT")
     pr.add_argument("label")
 
+    sec = sub.add_parser("secret", help="Set, remove or list a script's secrets, kept in "
+                                        "Windows Credential Manager.")
+    sec_sub = sec.add_subparsers(dest="secret_action", required=True)
+    ss = sec_sub.add_parser("set", help="Set or replace a secret. RYOS asks for its value.")
+    ss.add_argument("ref", metavar="SCRIPT")
+    ss.add_argument("name", metavar="NAME")
+    sr = sec_sub.add_parser("remove", help="Remove a secret (asks first).")
+    sr.add_argument("ref", metavar="SCRIPT")
+    sr.add_argument("name", metavar="NAME")
+    sr.add_argument("--yes", action="store_true", help="Don't ask.")
+    sl = sec_sub.add_parser("list", help="List a script's secrets by name, never their "
+                                         "values.")
+    sl.add_argument("ref", metavar="SCRIPT")
+    sl.add_argument("--json", action="store_true", help="Print JSON.")
+
     ve = sub.add_parser("version", help="This RYOS's version and where its logs are; "
                                          "--check asks GitHub whether a newer one is out.")
     ve.add_argument("--check", action="store_true",
@@ -205,6 +240,17 @@ def _parser() -> argparse.ArgumentParser:
                          "fails most, instead of its runs (over its newest 200; "
                          "--limit doesn't apply).")
     return p
+
+
+def _secret_args(argv: list[str], err: TextIO) -> argparse.Namespace:
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            return _parser().parse_args(argv)
+    except SystemExit as e:
+        if not e.code:
+            raise
+    print(SECRET_USAGE, file=err)
+    raise SystemExit(EXIT_REFUSED)
 
 
 # -- list ----------------------------------------------------------------------
@@ -335,6 +381,36 @@ def _ask_at_terminal(question: str) -> bool | None:
         return None
 
 
+def _more_was_typed() -> bool:
+    if sys.platform != "win32":
+        return False
+    import msvcrt
+    more = False
+    while True:
+        if not msvcrt.kbhit():
+            time.sleep(0.05)
+            if not msvcrt.kbhit():
+                return more
+        msvcrt.getwch()
+        more = True
+
+
+def _ask_hidden(question: str) -> str | None:
+    if not (sys.stdin and sys.stdin.isatty()):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            value = getpass.getpass(question)
+    except (EOFError, getpass.GetPassWarning):
+        return None
+    finally:
+        more = _more_was_typed()
+    if more:
+        raise manage.ManageError(MORE_THAN_ONE_LINE)
+    return value
+
+
 def _agreed(question: str, yes: bool, ask, what: str) -> None:
     """Go on when --yes, or a person said yes; refuse otherwise."""
     if yes:
@@ -382,9 +458,107 @@ def _print_stats(db: ScriptDB, target: Target, as_json: bool, out: TextIO) -> No
         print(f"{key}: {value}", file=out)
 
 
-def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
+def _set_secret(args, db: ScriptDB, store: credentials.Store, out: TextIO,
+                ask_secret) -> str:
+    if "=" in args.name:
+        raise manage.ManageError(VALUE_ON_THE_LINE)
+    problem = credentials.name_problem(args.name)
+    if problem is not None:
+        raise manage.ManageError(problem.replace(repr(args.name), "That"))
+    target = _find(db, SCRIPT, args.ref)
+    note = credentials.shared_note(
+        credentials.also_used_by(db, target.item_id, args.name))
+    if note is not None:
+        print(note, file=out)
+    value = ask_secret(f"Value for {args.name}: ")
+    if value is None:
+        raise manage.ManageError(SECRET_NEEDS_TERMINAL)
+    manage.set_secret(db, store, target, args.name, value)
+    return f"Saved the secret {args.name} for {target.ref}."
+
+
+def _kept_or_deleted(others: list[str]) -> str:
+    if not others:
+        return "Its value is deleted."
+    verb = "uses" if len(others) == 1 else "use"
+    return f"Its value stays, because {credentials.quoted_names(others)} {verb} it."
+
+
+def _secret(args, db: ScriptDB, store: credentials.Store, out: TextIO, err: TextIO,
+            ask, ask_secret, rebuild_window) -> int:
+    problem = None
+    if args.secret_action == "list":
+        target = _find(db, SCRIPT, args.ref)
+        rows = manage.secret_rows(db, store, target)
+        if args.json:
+            print(json.dumps([{"name": name, "state": state} for name, state in rows]),
+                  file=out)
+        elif not rows:
+            print(f"{target.ref} has no secrets.", file=out)
+        else:
+            width = max(len(name) for name, _state in rows)
+            for name, state in rows:
+                print(f"{name.ljust(width)}  {credentials.STATE_WORDS[state]}", file=out)
+        return EXIT_OK
+    if args.secret_action == "set":
+        said = _set_secret(args, db, store, out, ask_secret)
+    else:
+        target = _find(db, SCRIPT, args.ref)
+        name = manage.require_secret(db, target, args.name)
+        what = _kept_or_deleted(credentials.also_used_by(db, target.item_id, name))
+        _agreed(f"Remove the secret {name} from {target.ref}? {what}", args.yes, ask,
+                "Removing a secret")
+        others, problem = manage.remove_secret(db, store, target, name)
+        said = f"Removed the secret {name} from {target.ref}."
+        if problem is None:
+            said += f" {_kept_or_deleted(others)}"
+    print(said, file=out)
+    rebuild_window()
+    return _reported(problem, err)
+
+
+def _reported(problem: str | None, err: TextIO) -> int:
+    if problem is None:
+        return EXIT_OK
+    print(f"ryos: {problem}", file=err)
+    return EXIT_FAILED
+
+
+def _left_as_it_was(err: TextIO) -> int:
+    print("\nryos: Left as it was.", file=err)
+    return EXIT_INTERRUPTED
+
+
+def _remove(args, db: ScriptDB, store: credentials.Store, out: TextIO, err: TextIO,
+            ask, rebuild_window) -> int:
+    target = _find(db, SCRIPT, args.ref)
+    steps = manage.pipelines_using(db, target)
+    also = (f" It is a step of {', '.join(repr(n) for n in steps)}, which lose it."
+            if steps else "")
+    try:
+        _agreed(f"Remove {target.ref}?{also}", args.yes, ask, "Removing a script")
+        unused = credentials.only_used_by(db, store, [target.item_id])
+        if unused and not args.yes and not ask(
+                cardmenu.secrets_offer(unused.values(), len(unused)) + "?"):
+            unused = {}
+    except KeyboardInterrupt:
+        return _left_as_it_was(err)
+    deleted, problem = manage.remove_script(db, target, store, unused)
+    said = f"Removed {target.ref}."
+    if deleted:
+        noun = "secret" if len(deleted) == 1 else "secrets"
+        said += f" Deleted its {noun} {', '.join(sorted(deleted))}."
+    print(said, file=out)
+    rebuild_window()
+    return _reported(problem, err)
+
+
+def _manage(args, db: ScriptDB, store: credentials.Store, out: TextIO, err: TextIO,
+            ask, rebuild_window) -> int:
     """add / edit / remove / preset / history. Raises ManageError."""
     command = args.command
+    if command == "remove":
+        return _remove(args, db, store, out, err, ask, rebuild_window)
     if command == "history":
         kind = PIPELINE if args.pipeline else SCRIPT
         target = _find(db, kind, args.ref) if args.ref else None
@@ -422,14 +596,6 @@ def _manage(args, db: ScriptDB, out: TextIO, ask, rebuild_window) -> int:
         after = db.failure_rules(target.item_id)
         if after != before:
             said += "\n" + manage.rules_summary(*after)
-    elif command == "remove":
-        target = _find(db, SCRIPT, args.ref)
-        steps = manage.pipelines_using(db, target)
-        also = (f" It is a step of {', '.join(repr(n) for n in steps)}, which lose it."
-                if steps else "")
-        _agreed(f"Remove {target.ref}?{also}", args.yes, ask, "Removing a script")
-        manage.remove_script(db, target)
-        said = f"Removed {target.ref}."
     else:                                   # preset add / remove
         target = _find(db, SCRIPT, args.ref)
         if args.preset_action == "add":
@@ -710,7 +876,8 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
          fetch_update: Callable[[], object] | None = None,
          download_update: Callable[[object], object] | None = None,
          live_dir: Path | None = None,
-         secrets: credentials.Store | None = None) -> int:
+         secrets: credentials.Store | None = None,
+         ask_secret: Callable[[str], str | None] | None = None) -> int:
     """Run one command. Everything with an effect outside this process is an
     argument, so tests pass throwaway ones; the defaults are the real ones."""
     out = out if out is not None else sys.stdout
@@ -721,7 +888,8 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
         print(f"ryos: {REMOVED_COMMANDS[argv[0]]}", file=err)
         return EXIT_REFUSED
     try:
-        args = _parser().parse_args(argv)
+        args = (_secret_args(argv, err) if argv[:1] == ["secret"]
+                else _parser().parse_args(argv))
     except SystemExit as e:             # --help, --version, or a bad line
         return e.code if isinstance(e.code, int) else EXIT_OK
     if args.command == "version":
@@ -772,9 +940,20 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
     # "✓ OK", a name, a script's own output.
     for stream in (out, err):
         _readable(stream)
+    store = credentials.NoStore() if secrets is None else secrets
+    if args.command == "secret":
+        try:
+            return _secret(args, db, store, out, err, ask or _ask_at_terminal,
+                           ask_secret or _ask_hidden,
+                           rebuild_window or _rebuild_running_window)
+        except manage.ManageError as e:
+            print(f"ryos: {e}", file=err)
+            return EXIT_REFUSED
+        except KeyboardInterrupt:
+            return _left_as_it_was(err)
     if args.command in ("add", "edit", "remove", "preset", "history"):
         try:
-            return _manage(args, db, out, ask or _ask_at_terminal,
+            return _manage(args, db, store, out, err, ask or _ask_at_terminal,
                            rebuild_window or _rebuild_running_window)
         except manage.ManageError as e:
             print(f"ryos: {e}", file=err)
@@ -796,4 +975,4 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
         return EXIT_OK
     return _run(args, db, settings, out, err,
                 notify_window if notify_window is not None else _notify_running_window,
-                live_dir, credentials.NoStore() if secrets is None else secrets)
+                live_dir, store)

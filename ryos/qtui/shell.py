@@ -39,8 +39,8 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
                                QSplitter, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import activity, basefolder, bugreport, buildinfo, estimate, stats, suggestion
-from .. import (__version__, cardmenu, cardstyle, configio, detail, grouping,
-               liveruns, notifications, outputpanel, pipelineparams, pipelinesteps,
+from .. import (__version__, cardmenu, cardstyle, configio, credentials, detail,
+               grouping, liveruns, notifications, outputpanel, pipelineparams, pipelinesteps,
                runoutput, screens, scriptform, search, sections, selection, selfupdate,
                swap, traypolicy, updates)
 from . import placement
@@ -51,6 +51,7 @@ from .rail import Rail
 from .activity import ActivityPanel
 from .dragdrop import GroupTabBar
 from .sections import GroupPage
+from .menuactions import MenuActions, ask_delete
 from .menus import build_menu
 from .quickrun import MainThreadInvoker, QuickRunBar
 from .running import RunningSection
@@ -445,8 +446,10 @@ class MainWindow(QMainWindow):
                  download_update: Callable[[object], object] | None = None,
                  startup=None,
                  configure_logging: Callable[[bool, str], None] | None = None,
-                 updater: selfupdate.Updater | None = None):
+                 updater: selfupdate.Updater | None = None,
+                 secrets: credentials.Store = credentials.NoStore()):
         super().__init__()
+        self._secrets = secrets
         self.updater = updater or selfupdate.Updater()
         self._update_tag: str | None = None
         self._update_url: str | None = None
@@ -502,6 +505,8 @@ class MainWindow(QMainWindow):
         self.quick_run_bars: dict[str, QuickRunBar] = {}
         self._qr_index = None
         self._db = None
+        self.menu_actions = MenuActions(self)
+        self._copied: tuple[str, int] | None = None
         self.card_lists: dict[str, GroupPage] = {}
         # (kind, id) -> (record, group), for the menus.
         self._records: dict[tuple, tuple] = {}
@@ -514,6 +519,8 @@ class MainWindow(QMainWindow):
         # Everything a menu action may ask. Real dialogs by default; a test
         # replaces them, since each of these blocks until a person answers.
         self.ask_yes_no: Callable[[str, str], bool] = self._ask_yes_no
+        self.ask_delete: Callable[[str, str, str], bool | None] = \
+            lambda title, question, offer: ask_delete(self, title, question, offer)
         self.ask_import_mode: Callable[[], str | None] = self._ask_import_mode
         self.ask_text: Callable[[str, str, str], str | None] = self._ask_text
         self.warn: Callable[[str, str], None] = self._warn
@@ -2706,7 +2713,8 @@ class MainWindow(QMainWindow):
     def _open_script_dialog(self, script_id, group: str) -> None:
         from .scriptdialog import ScriptDialog
         dlg = ScriptDialog(self, db=self._db, script_id=script_id,
-                           default_group=group, on_save=self._defer_reload)
+                           default_group=group, on_save=self._defer_reload,
+                           secrets=self._secrets)
         self.run_dialog(dlg)
 
     # -- groups: create, reorder, import, export, delete all ---------------------
@@ -2732,46 +2740,13 @@ class MainWindow(QMainWindow):
             self._defer_reload()
 
     def export_all(self) -> None:
-        if self._db is None:
-            return
-        path = self.ask_save_path(configio.export_title(None),
-                                  configio.export_filename(None))
-        if not path:
-            return
-        try:
-            n_scripts, n_pipes = self._db.export_to_file(path)
-        except Exception as exc:                # noqa: BLE001 - shown to the user
-            self.warn("Export Failed", str(exc))
-            return
-        self.statusBar().showMessage(configio.export_status(n_scripts, n_pipes,
-                                                            path))
+        self.menu_actions.export_all()
 
     def import_config(self) -> None:
-        if self._db is None:
-            return
-        path = self.ask_open_path(configio.IMPORT_TITLE)
-        if not path:
-            return
-        mode = self.ask_import_mode()
-        if mode is None:
-            return                              # cancelled
-        try:
-            added, skipped = self._db.import_from_file(
-                path, replace=mode == configio.REPLACE)
-        except Exception as exc:                # noqa: BLE001 - shown to the user
-            self.warn("Import failed", str(exc))
-            return
-        self._defer_reload()
-        self.statusBar().showMessage(configio.import_status(added, skipped))
+        self.menu_actions.import_config()
 
     def delete_all(self) -> None:
-        if self._db is None:
-            return
-        prompt = configio.delete_all_prompt_from(self._db)
-        if prompt is None or not self.ask_yes_no(*prompt):
-            return
-        self._db.delete_all()
-        self._defer_reload()
+        self.menu_actions.delete_all()
 
     # -- select mode -------------------------------------------------------------
     def _build_select_bar(self) -> QWidget:
@@ -2886,50 +2861,16 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(plan.status)
 
     def delete_selected(self) -> None:
-        cards = self.selected_cards()
-        pids = [c.pipeline_id for c in cards if isinstance(c, PipelineCard)]
-        ids = [c.script_id for c in cards if isinstance(c, ScriptCard)]
-        if not ids and not pids:
-            self.inform(*selection.NOTHING_TO_DELETE)
-            return
-        if self._db is None or not self.ask_yes_no(*selection.delete_prompt(
-                len(ids), self._db.pipelines_using(ids), pipelines=len(pids))):
-            return
-        # Pipelines first: a script's removal also drops its steps from them.
-        for pid in pids:
-            self._db.delete_pipeline(pid)
-        if ids:
-            self._db.delete_many(ids)
-        self.set_select_mode(False)
-        self._defer_reload()
+        self.menu_actions.delete_selected()
 
     # -- right-click menus ------------------------------------------------------
     def card_menu_items(self, kind: str, item_id: int,
                         section: str = sections.SCRIPTS) -> list:
-        """The menu for one card, by the shared definition."""
-        rec, group = self._records[(kind, item_id)]
-        targets = cardmenu.copy_targets(
-            self._db.list_groups() if self._db is not None else [], group)
-        if kind == cardmenu.PIPELINE:
-            return cardmenu.pipeline_menu(favorite=bool(rec.get("favorite")),
-                                          color=rec.get("color"),
-                                          copy_targets=targets)
-        up, down = self._script_neighbours(item_id, group, section)
-        return cardmenu.script_menu(favorite=bool(rec.get("favorite")),
-                                    color=rec.get("color"),
-                                    can_move_up=up is not None,
-                                    can_move_down=down is not None,
-                                    copy_targets=targets)
+        return self.menu_actions.card_menu_items(kind, item_id, section)
 
     def _script_neighbours(self, item_id: int, group: str,
                            section: str = sections.SCRIPTS) -> tuple:
-        """Neighbours among the scripts shown with it: a favourite moves among
-        favourites, as in Tk, which shares one stored script order."""
-        page = self.card_lists.get(group)
-        cards = page.section(section).cards if page else []
-        ids = [c.drag_payload.item_id for c in cards
-               if c.drag_payload.kind == cardmenu.SCRIPT]
-        return cardmenu.neighbours(ids, item_id)
+        return self.menu_actions._script_neighbours(item_id, group, section)
 
     def _show_card_menu(self, kind: str, item_id: int, pos: QPoint,
                         section: str = sections.SCRIPTS) -> None:
@@ -2940,64 +2881,7 @@ class MainWindow(QMainWindow):
 
     def on_card_menu(self, kind: str, item_id: int, key: str,
                      section: str = sections.SCRIPTS) -> None:
-        """Carry out one card-menu entry."""
-        if self._db is None or (kind, item_id) not in self._records:
-            return
-        db = self._db
-        rec, group = self._records[(kind, item_id)]
-        name = rec.get("name", "")
-        is_pick, color = cardmenu.picked_highlight(key)
-        target = cardmenu.picked_copy_target(key)
-        if key == cardmenu.COPY:
-            self.copy_item(kind, item_id)
-            return
-        if target is not None:
-            self._copy_into(kind, item_id, target)
-            return
-        if is_pick:
-            cardmenu.set_highlight(db, kind, item_id, color)
-        elif key == cardmenu.FAVORITE:
-            cardmenu.set_favorite(db, kind, item_id, not rec.get("favorite"))
-        elif key in (cardmenu.MOVE_TOP, cardmenu.MOVE_UP, cardmenu.MOVE_DOWN):
-            up, down = self._script_neighbours(item_id, group, section)
-            if not cardmenu.move(db, key, item_id, up_id=up, down_id=down):
-                return
-        elif key == cardmenu.CLONE:
-            cardmenu.clone(db, kind, item_id)
-        elif key == cardmenu.DELETE:
-            used_in = db.pipelines_using([item_id]) if kind == cardmenu.SCRIPT else []
-            if not self.ask_yes_no(*cardmenu.delete_prompt(kind, name, used_in)):
-                return
-            cardmenu.delete(db, kind, item_id)
-        elif key in (cardmenu.SCHEDULE, cardmenu.HISTORY):
-            from .smalldialogs import RunHistoryDialog, ScheduleDialog
-            ids = ({"pipeline_id": item_id} if kind == cardmenu.PIPELINE
-                   else {"script_id": item_id})
-            if key == cardmenu.SCHEDULE:
-                dlg = ScheduleDialog(self, db=db, title=name,
-                                     on_save=self._defer_reload, **ids)
-                dlg.startup = self._startup
-                self.run_dialog(dlg)
-            else:
-                dlg = RunHistoryDialog(self, db=db, title=name, **ids)
-                dlg.view.cleared.connect(self.detail.refresh)
-                self.run_dialog(dlg)
-            return
-        elif key == cardmenu.EDIT and kind == cardmenu.PIPELINE:
-            self._edit_pipeline(item_id, name)
-            return
-        elif key == cardmenu.EDIT:
-            self.edit_script(item_id)
-            return
-        elif key == cardmenu.RUN_WITH and kind == cardmenu.SCRIPT:
-            # Through the row, as its ▶+ does: its preset is the starting point.
-            card = self._card_for(kind, item_id, section)
-            if card is not None:
-                self.run_with_param(card, rec)
-            return
-        else:
-            return
-        self._defer_reload()
+        self.menu_actions.on_card_menu(kind, item_id, key, section)
 
     def page_on_screen(self):
         """The group page in front: a group's own, or the first on All."""
@@ -3058,39 +2942,16 @@ class MainWindow(QMainWindow):
 
     # -- copy and paste between groups ----------------------------------------------
     def copy_item(self, kind: str, item_id: int) -> None:
-        """Hold a script or pipeline for Paste. Only the id is held: Paste
-        copies it as it is then, and says so if it was deleted meanwhile."""
-        self._copied = (kind, item_id)
-        name = self._records.get((kind, item_id), ({}, ""))[0].get("name", "")
-        self.statusBar().showMessage(
-            f"Copied \u201c{name}\u201d \u2014 right-click a group tab, or press "
-            "Ctrl+V on a row, to paste it there.")
+        self.menu_actions.copy_item(kind, item_id)
 
     def copied_name(self) -> str | None:
-        """The name of what Paste would paste, or None."""
-        held = getattr(self, "_copied", None)
-        if held is None or self._db is None:
-            return None
-        return cardmenu.item_name(self._db, *held)
+        return self.menu_actions.copied_name()
 
     def paste_into(self, group: str | None) -> None:
-        """Paste what Copy holds into ``group``."""
-        held = getattr(self, "_copied", None)
-        if held is None or group is None:
-            return
-        self._copy_into(*held, group)
+        self.menu_actions.paste_into(group)
 
     def _copy_into(self, kind: str, item_id: int, group: str) -> None:
-        if self._db is None:
-            return
-        name = cardmenu.item_name(self._db, kind, item_id)
-        if name is None:
-            self._copied = None
-            self.statusBar().showMessage("Nothing to paste: it was deleted.")
-            return
-        cardmenu.copy_to_group(self._db, kind, item_id, group)
-        self.statusBar().showMessage(cardmenu.copied_status(kind, name, group))
-        self._defer_reload()
+        self.menu_actions._copy_into(kind, item_id, group)
 
     # -- the group-tab menu --------------------------------------------------------
     def _show_group_menu(self, group: str, pos: QPoint) -> None:
@@ -3102,76 +2963,7 @@ class MainWindow(QMainWindow):
         self.popup(menu, pos)
 
     def on_group_menu(self, group: str, key: str) -> None:
-        """Carry out one group-tab menu entry."""
-        if self._db is None or not group:
-            return
-        db = self._db
-        status = None
-        show = self.current_group()
-        if key == cardmenu.PASTE:
-            self.paste_into(group)
-            return
-        if key == cardmenu.RENAME_GROUP:
-            new, problem = grouping.rename_target(
-                group, self.ask_text("Rename Group", f"New name for '{group}':",
-                                     group), db.list_groups())
-            if problem:
-                self.warn("Rename Group", problem)
-            if new is None:
-                return
-            db.rename_group(group, new)
-            show = grouping.active_after_rename(show, group, new)
-        elif key == cardmenu.CLONE_GROUP:
-            existing = db.list_groups()
-            new = self.ask_text("Clone Group", f"Name for clone of '{group}':",
-                                grouping.unique_clone_name(group, existing))
-            if new is None:
-                return
-            problem = grouping.validate_group_name(new, existing)
-            if problem:
-                if new.strip():     # blank means they just cleared the box
-                    self.warn("Clone Group", problem)
-                return
-            scripts_n, pipes_n = db.clone_group(group, new.strip())
-            show = new.strip()
-            status = (f"Cloned '{group}' → '{show}' ({scripts_n} scripts, "
-                      f"{pipes_n} pipelines).")
-        elif key == cardmenu.BASE_DIR:
-            from .smalldialogs import GroupBaseDirDialog
-            current = db.get_group_base_dir(group)
-            dlg = GroupBaseDirDialog(self, group_name=group, current_dir=current)
-            self.run_dialog(dlg)
-            change = grouping.base_dir_change(group, current, dlg.result)
-            if change is None:
-                return
-            if change.confirm and not self.ask_yes_no(*change.confirm):
-                return
-            status, warning = grouping.apply_base_dir_change(db, group, change)
-            if warning:
-                self.warn(*warning)
-        elif key == cardmenu.EXPORT_GROUP:
-            path = self.ask_save_path(configio.export_title(group),
-                                      configio.export_filename(group))
-            if not path:
-                return
-            try:
-                n_scripts, n_pipes = db.export_to_file(path, group_name=group)
-            except Exception as exc:            # noqa: BLE001 - shown to the user
-                self.warn("Export Failed", str(exc))
-                return
-            self.statusBar().showMessage(
-                configio.export_status(n_scripts, n_pipes, path))
-            return
-        elif key == cardmenu.DELETE_GROUP:
-            if not self.ask_yes_no(*cardmenu.delete_group_prompt(group)):
-                return
-            db.delete_group(group)
-            show = grouping.active_after_delete(show, group, db.list_groups())
-        else:
-            return
-        QTimer.singleShot(0, lambda: (self.reload(), self.show_group(show)))
-        if status:
-            self.statusBar().showMessage(status)
+        self.menu_actions.on_group_menu(group, key)
 
     # -- the real prompts ------------------------------------------------------------
     def _ask_import_mode(self) -> str | None:

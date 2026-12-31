@@ -104,13 +104,14 @@ def _send_drag(app, widget, pos, raw, drop=True) -> bool:
 
 
 def _open_window(app, db, *, group="G", compact=False, workspace=False,
-                 bridge=None):
+                 bridge=None, secrets=None):
+    from ryos.credentials import NoStore
     from ryos.qtui.shell import MainWindow
     from ryos.themes import REFERENCE
 
     win = MainWindow(REFERENCE["light"], settings={
         "quick_run_enabled": False, "compact_mode": compact,
-        "max_parallel_jobs": 10})
+        "max_parallel_jobs": 10}, secrets=secrets or NoStore())
     if isinstance(bridge, _RecordingBridge):
         win._bridge = bridge
     elif bridge is not None:
@@ -10210,6 +10211,519 @@ def check_failure_highlights(app):
           "kept right by Errors only and the cap, and tagged from a real run")
 
 
+class _DictStore:
+    def __init__(self):
+        self._held, self.fails = {}, set()
+
+    def _check(self, call):
+        from ryos.credentials import CredentialError
+        if call in self.fails:
+            raise CredentialError("Access is denied.")
+
+    def read(self, key):
+        self._check("read")
+        return self._held.get(key)
+
+    def write(self, key, value, label):
+        self._check("write")
+        self._held[key] = value
+
+    def delete(self, key):
+        self._check("delete")
+        return self._held.pop(key, None) is not None
+
+    def keys(self):
+        return list(self._held)
+
+
+def _texts_of(widget) -> list[str]:
+    from PySide6.QtGui import QAccessible
+    from PySide6.QtWidgets import QListWidget
+
+    texts = []
+    for part in (widget, *widget.findChildren(QWidget)):
+        texts += [part.toolTip(), part.accessibleName(), part.accessibleDescription(),
+                  part.windowTitle(), part.objectName(), repr(part)]
+        for name in ("text", "displayText", "placeholderText", "toPlainText"):
+            if hasattr(part, name):
+                texts.append(getattr(part, name)())
+        spoken = QAccessible.queryAccessibleInterface(part)
+        if spoken is not None:
+            texts += [spoken.text(kind) for kind in (
+                QAccessible.Text.Name, QAccessible.Text.Description,
+                QAccessible.Text.Value)]
+        if isinstance(part, QListWidget):
+            for row in range(part.count()):
+                item = part.item(row)
+                texts += [item.text(), item.toolTip(), str(item.data(0x0100))]
+    return texts
+
+
+def check_secrets_in_the_script_dialog(app):
+    import sys as _sys
+    import tempfile
+    from unittest import mock
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QDialog, QLineEdit
+
+    from ryos import cardmenu, scriptform
+    from ryos.db import ScriptDB
+    from ryos.qtui.scriptdialog import ScriptDialog, SecretDialog
+
+    before = len(PROBLEMS)
+    first, second = "smoke-first-value", "smoke-second-value"
+    lines = "smoke-line-one\nsmoke-line-two"
+    values = (first, second, lines, "smoke-line-one", "smoke-line-two")
+    tmp = Path(tempfile.mkdtemp())
+    script = tmp / "tool.py"
+    script.write_text("print(1)\n", encoding="utf-8")
+    db, store = ScriptDB(tmp / "scripts.db"), _DictStore()
+    db.create_group("G")
+    sid = db.add("tool", str(script), "", _sys.executable, "G")
+
+    def settle():
+        for _ in range(3):
+            app.processEvents()
+
+    def expect(right, problem):
+        if not right:
+            PROBLEMS.append(f"secrets dialog: {problem}")
+
+    def shows_a_value(widget):
+        texts = _texts_of(widget)
+        return any(value in text for value in values for text in texts)
+
+    def shown(script_id=None, secrets=store):
+        dlg = ScriptDialog(db=db, script_id=script_id, default_group="G", secrets=secrets)
+        warned: list = []
+        dlg.warned = warned
+        dlg.warn = lambda title, text: warned.append(text)
+        dlg.ask_yes_no = lambda title, text: True
+        dlg.show()
+        dlg.set_advanced(True)
+        settle()
+        return dlg
+
+    def chips(dlg):
+        return [dlg.secrets.item(i).text() for i in range(dlg.secrets.count())]
+
+    seen: list = []
+
+    def answer(name, value, *, cancel=False):
+        def fill(asked):
+            refused: list = []
+            asked.warn = lambda title, text: refused.append(text)
+            asked.show()
+            settle()
+            labels = [w.text() for w in asked.findChildren(QLabel)]
+            expect(asked.e_value.text() == ""
+                   and asked.e_value.echoMode() == QLineEdit.EchoMode.Password,
+                   "the value box did not open empty and masked")
+            if asked.e_name is not None:
+                asked.e_name.setText(name)
+            asked.e_value.insert(value)
+            expect(not value or all(value not in text for text in (
+                asked.e_value.displayText(), *_texts_of(asked.keep_button))),
+                "the typed value is drawn")
+            (asked.reject if cancel else asked.keep_button.click)()
+            settle()
+            focus = asked.focusWidget()
+            kept = asked.result() == QDialog.DialogCode.Accepted
+            still = asked.e_value.text() == value
+            seen.append((asked, labels, refused, focus, still))
+            if not kept:
+                asked.reject()
+            expect(asked.e_value.text() == "" and not asked.e_value.isUndoAvailable(),
+                   "a closed value box still holds what was typed")
+            return asked.result()
+        return mock.patch.object(SecretDialog, "exec", fill)
+
+    dlg = shown(sid)
+    expect(not dlg.secrets.isVisible() and dlg.add_secret_button.isVisible()
+           and dlg.add_secret_button.isEnabled()
+           and not dlg.replace_secret_button.isEnabled()
+           and not dlg.remove_secret_button.isEnabled(),
+           "a script with none shows chips, or the wrong buttons are on")
+    with answer("TOKEN", first, cancel=True):
+        dlg.add_secret_button.click()
+    expect(chips(dlg) == [], "Cancel in Add Secret added one")
+    with answer("TOKEN", first):
+        dlg.add_secret_button.click()
+    settle()
+    expect(chips(dlg) == ["TOKEN (new value)"] and dlg.secrets.isVisible()
+           and dlg.replace_secret_button.isEnabled(), f"after Add the chips are {chips(dlg)}")
+    expect(not shows_a_value(dlg), "a widget holds the value after Add")
+    expect(not store.keys() and not db.script_secrets(sid), "Add wrote before Save")
+    dlg.set_advanced(False)
+    expect("1 secret" in dlg.advanced_note.full_text(),
+           f"the closed fold reads {dlg.advanced_note.full_text()!r}")
+    dlg.reject()
+    expect(not store.keys() and not db.script_secrets(sid) and not dlg._edits.pending,
+           "Cancel wrote the secret, or kept its value")
+
+    dlg = shown(sid)
+    for name, value, words, on_value in (
+            ("", first, "The name is missing.", False),
+            ("1BAD", first, "1BAD", False),
+            ("TOKEN", "", "The value is missing.", True),
+            ("TOKEN", "abc", "too short", True)):
+        with answer(name, value):
+            dlg.add_secret_button.click()
+        asked, _labels, refused, focus, still = seen[-1]
+        expect(len(refused) == 1 and words in refused[0],
+               f"{name!r} was refused {len(refused)} times, not with {words!r}")
+        expect(focus is (asked.e_value if on_value else asked.e_name) and still,
+               f"after {words!r} the focus is elsewhere, or the input was lost")
+    expect(chips(dlg) == [], "a refused secret was added")
+    with answer(" TOKEN ", first):
+        dlg.add_secret_button.click()
+    with answer("token", second):
+        dlg.add_secret_button.click()
+    expect(len(seen[-1][2]) == 1 and "Use Replace" in seen[-1][2][0],
+           "a second secret of one name was not sent to Replace")
+    with answer("MANY", lines):
+        dlg.add_secret_button.click()
+    order = [dlg.t_env]
+    dlg.t_env.setFocus()
+    for _ in range(5):
+        dlg.focusNextChild()
+        order.append(dlg.focusWidget())
+    expect(order[1:] == [dlg.secrets, dlg.add_secret_button, dlg.replace_secret_button,
+                         dlg.remove_secret_button, dlg.launcher],
+           f"Tab after Environment goes {[type(w).__name__ for w in order]}")
+    expect(dlg.save(), f"Save failed: {len(dlg.warned)} warnings")
+    held = db.script_secrets(sid)
+    expect(sorted(held) == ["MANY", "TOKEN"], f"Save stored {sorted(held)}")
+    expect(store.read(held.get("TOKEN")) == first and store.read(held.get("MANY")) == lines,
+           "a stored value is not the one typed, line breaks included")
+
+    dlg = shown(sid)
+    expect(sorted(chips(dlg)) == ["MANY", "TOKEN"] and not dlg.advanced.isHidden(),
+           f"reopening shows {chips(dlg)}")
+    expect(not shows_a_value(dlg), "reopening shows a value")
+    expect(dlg.form() == scriptform.load_form(db, sid), "reopening lost a field")
+    dlg.close()
+
+    twin = cardmenu.clone(db, cardmenu.SCRIPT, sid)
+    key = held["TOKEN"]
+    dlg = shown(sid)
+    row = chips(dlg).index("TOKEN")
+    at = dlg.secrets.visualItemRect(dlg.secrets.item(row)).center()
+    with answer("", second):
+        QTest.mouseClick(dlg.secrets.viewport(), Qt.MouseButton.LeftButton, pos=at)
+        QTest.mouseDClick(dlg.secrets.viewport(), Qt.MouseButton.LeftButton, pos=at)
+    settle()
+    expect(seen[-1][0].windowTitle() == "Replace Secret"
+           and any("Also used by 'tool (copy)'" in text for text in seen[-1][1]),
+           "a double click did not open Replace naming the clone")
+    expect("TOKEN (new value)" in chips(dlg) and store.read(key) == first,
+           "Replace did not wait for Save")
+    dlg.save()
+    expect(db.script_secrets(sid)["TOKEN"] == key and store.read(key) == second,
+           "Replace did not change the shared value")
+
+    for script_id, left in ((sid, True), (twin, False)):
+        dlg = shown(script_id)
+        dlg.secrets.setCurrentRow(chips(dlg).index("TOKEN"))
+        dlg.remove_secret_button.click()
+        settle()
+        expect("TOKEN" not in chips(dlg) and key in store.keys(), "Remove did not wait for Save")
+        dlg.save()
+        expect("TOKEN" not in db.script_secrets(script_id) and (key in store.keys()) == left,
+               "Remove deleted a shared value, or left one nothing uses")
+
+    before_add = len(db.list_all())
+    dlg = shown()
+    saved: list = []
+    dlg._on_save = lambda: saved.append(1)
+    dlg.e_name.setText("late")
+    dlg.e_path.setText(str(script))
+    dlg.e_interp.setCurrentText(_sys.executable)
+    with answer("LATE", first):
+        dlg.add_secret_button.click()
+    store.fails = {"write"}
+    refused = dlg.save()
+    expect(not refused and dlg.isVisible() and dlg.script_id is not None and saved == [1]
+           and len(dlg.warned) == 1 and "the secret LATE was not" in dlg.warned[0]
+           and dlg.focusWidget() is dlg.secrets and chips(dlg) == ["LATE (new value)"],
+           f"a store that fails on Save: {len(dlg.warned)} warnings, chips {chips(dlg)}")
+    store.fails = set()
+    late = dlg.script_id
+    expect(dlg.save() and dlg.script_id == late and len(db.list_all()) == before_add + 1
+           and store.read(db.script_secrets(late).get("LATE")) == first,
+           "a second Save did not store the secret on the same script")
+
+    store.delete(db.script_secrets(late)["LATE"])
+    dlg = shown(late)
+    expect(chips(dlg) == ["LATE (missing)"], f"a missing value reads {chips(dlg)}")
+    dlg.close()
+    store.fails = {"read"}
+    dlg = shown(late)
+    expect(chips(dlg) == ["LATE (cannot be read)"], f"an unreadable value reads {chips(dlg)}")
+    dlg.close()
+    store.fails = set()
+
+    from ryos.credentials import NoStore
+    dlg = shown(secrets=NoStore())
+    expect(not dlg.add_secret_button.isEnabled()
+           and "Secrets need Windows Credential Manager."
+           in [w.text() for w in dlg.advanced.findChildren(QLabel)],
+           "without Credential Manager, Add is on or nothing says why")
+    dlg.close()
+
+    dlg = shown(late)
+    dlg.ask_secret = lambda keep, name, note: keep(name, second) or True
+    dlg.secrets.setCurrentRow(0)
+    dlg.replace_secret()
+    dlg.save()
+    asked: list = []
+    for reply, script_left, value_left in ((None, True, True), (True, False, False)):
+        dlg = shown(late)
+        dlg.ask_delete = lambda *words, reply=reply: asked.append(words) or reply
+        dlg.delete()
+        expect((db.get(late) is not None) == script_left
+               and any(store.read(k) == second for k in store.keys()) == value_left,
+               f"the dialog's Delete answered {reply} left the wrong things")
+    expect(asked[0][2] == "Also delete the secret LATE, which nothing else uses",
+           "the dialog's Delete did not offer the secret")
+
+    if len(PROBLEMS) == before:
+        print("  [ok] secrets in the script dialog: added, replaced (naming who shares), "
+              "removed, only on Save; never shown back; refusals keep the input; a store "
+              "that fails keeps the dialog; Delete offers what nothing else uses")
+
+
+def check_secret_delete_offers(app):
+    import sys as _sys
+    import tempfile
+    from unittest import mock
+
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QContextMenuEvent
+    from PySide6.QtWidgets import QMessageBox
+
+    from ryos import cardmenu, credentials, sections
+    from ryos.db import ScriptDB
+    from ryos.qtui.menus import actions_by_key
+
+    before = len(PROBLEMS)
+    offer = "Also delete the secret TOKEN, which nothing else uses"
+    own_value, shared_value = "smoke-own-value", "smoke-shared-value"
+
+    def make():
+        tmp = Path(tempfile.mkdtemp())
+        db, store = ScriptDB(tmp / "offers.db"), _DictStore()
+        db.create_group("G")
+        ids = [db.add(n, str(tmp / f"{n}.py"), "", _sys.executable, "G")
+               for n in ("one", "two", "three")]
+        credentials.set_secret(db, store, ids[0], "TOKEN", own_value)
+        credentials.set_secret(db, store, ids[0], "SHARED", shared_value)
+        db.set_script_secret(ids[1], "SHARED", db.script_secrets(ids[0])["SHARED"])
+        db.set_favorite_script(ids[0], True)
+        return tmp, db, store, ids
+
+    def settle():
+        for _ in range(3):
+            app.processEvents()
+
+    def held(store):
+        return sorted(["own", "shared"][store.read(k) == shared_value] for k in store.keys())
+
+    def expect(right, problem):
+        if not right:
+            PROBLEMS.append(f"secret delete offer: {problem}")
+
+    def window(db, store, **layout):
+        win = _open_window(app, db, bridge=_RecordingBridge(db), secrets=store, **layout)
+        win.asked, win.offered, win.told, win.warned = [], [], [], []
+        win.ask_yes_no = lambda title, q: win.asked.append(q) or True
+        win.inform = lambda title, text: win.told.append((title, text))
+        win.warn = lambda title, text: win.warned.append(text)
+        return win
+
+    def menu_delete(win, script_id, via):
+        shown: list = []
+        win.popup = lambda menu, _pos: shown.append(menu)
+        if via == "pane":
+            win.select_item(cardmenu.SCRIPT, script_id, sections.SCRIPTS)
+            settle()
+            _click_like_a_person(app, win, win.detail.more, where="the pane's three dots")
+        else:
+            page = win.card_lists["G"]
+            pool = (page.favorite_cards if via == "chip"
+                    else page.section(sections.SCRIPTS).cards)
+            card = next((c for c in pool if c.drag_payload.item_id == script_id), None)
+            if card is None:
+                PROBLEMS.append(f"secret delete offer: no {via} for {script_id}")
+                return
+            app.sendEvent(card, QContextMenuEvent(
+                QContextMenuEvent.Reason.Mouse, QPoint(30, 10),
+                card.mapToGlobal(QPoint(30, 10))))
+        actions_by_key(shown[-1])[cardmenu.DELETE].trigger()
+        settle()
+
+    for surface, via, layout in (
+            ("normal row", "row", {}), ("compact row", "row", {"compact": True}),
+            ("favourite chip", "chip", {}), ("maximised row", "row", {"workspace": True}),
+            ("maximised pane", "pane", {"workspace": True})):
+        for reply, script_left, values in (
+                (None, True, ["own", "shared"]), (False, False, ["own", "shared"]),
+                (True, False, ["shared"])):
+            _tmp, db, store, ids = make()
+            win = window(db, store, **layout)
+            try:
+                win.ask_delete = lambda t, q, o, reply=reply: \
+                    win.offered.append((q, o)) or reply
+                menu_delete(win, ids[0], via)
+                expect(len(win.offered) == 1 and "one" in win.offered[0][0]
+                       and win.offered[0][1] == offer and not win.asked,
+                       f"{surface}: asked {win.offered} {win.asked}")
+                expect((db.get(ids[0]) is not None) == script_left
+                       and held(store) == values,
+                       f"{surface}: answering {reply} left {held(store)}")
+                win.offered.clear()
+                if reply:
+                    menu_delete(win, ids[2], via if via != "chip" else "row")
+                    expect(len(win.asked) == 1 and not win.offered and not db.get(ids[2]),
+                           f"{surface}: a script with no secret asked "
+                           f"{win.offered} {win.asked}")
+            finally:
+                _close_window(app, win)
+
+    _tmp, db, store, ids = make()
+    win = window(db, store)
+    boxes: list = []
+
+    def press(button, tick):
+        def answer(box):
+            also = box.checkBox()
+            boxes.append((also.text(), also.isChecked(), box.text()))
+            also.setChecked(tick)
+            return button
+        return mock.patch.object(QMessageBox, "exec", answer)
+
+    try:
+        yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
+        for button, tick, got in ((no, True, None), (yes, False, False), (yes, True, True)):
+            with press(button, tick):
+                expect(win.ask_delete("Delete", "Delete <b>one</b>?", offer) is got,
+                       f"the real box answered wrongly for ticked={tick}")
+        expect(boxes[0] == (offer, True, "Delete <b>one</b>?"),
+               f"the real box shows {boxes[0]}")
+
+        win.ask_delete = lambda t, q, o: win.offered.append((q, o)) or True
+        credentials.set_secret(db, store, ids[2], "THIRD", own_value)
+        win.set_select_mode(True)
+        for card in win.selectable_cards():
+            card.checkbox.setChecked(win._card_item(card)[1] in (ids[0], ids[2]))
+        win.delete_selected_button.click()
+        settle()
+        expect(len(win.offered) == 1 and win.offered[0][1]
+               == "Also delete the 2 secrets nothing else uses: THIRD, TOKEN",
+               f"select mode offered {win.offered}")
+        expect(held(store) == ["shared"] and [r[0] for r in db.list_all()] == [ids[1]],
+               f"select mode left {held(store)}")
+
+        store.fails = {"delete"}
+        win.offered.clear()
+        win.delete_all_action.trigger()
+        settle()
+        expect(len(win.offered) == 1 and "SHARED" in win.offered[0][1]
+               and not db.list_all() and len(win.warned) == 1
+               and "SHARED could not be deleted" in win.warned[0],
+               f"Delete All offered {win.offered}, warned {win.warned}")
+    finally:
+        _close_window(app, win)
+
+    if len(PROBLEMS) == before:
+        print("  [ok] secret delete offers: rows, compact, chip, maximised row and pane, "
+              "select mode and Delete All offer only what nothing else uses")
+
+
+def check_import_says_which_secrets_are_missing(app):
+    import json
+    import sys as _sys
+    import tempfile
+
+    from ryos import credentials
+    from ryos.db import ScriptDB
+
+    before = len(PROBLEMS)
+    value = "smoke-export-value"
+    tmp = Path(tempfile.mkdtemp())
+    db, store = ScriptDB(tmp / "from.db"), _DictStore()
+    db.create_group("G")
+    sid = db.add("tool", str(tmp / "tool.py"), "", _sys.executable, "G")
+    credentials.set_secret(db, store, sid, "TOKEN", value)
+    out = tmp / "all.json"
+
+    def expect(right, problem):
+        if not right:
+            PROBLEMS.append(f"import and secrets: {problem}")
+
+    def settle():
+        for _ in range(3):
+            app.processEvents()
+
+    def window(db, store):
+        win = _open_window(app, db, secrets=store)
+        win.told, win.asked, win.yes = [], [], False
+        win.inform = lambda title, text: win.told.append((title, text))
+        win.ask_yes_no = lambda title, q: win.asked.append(q) or win.yes
+        win.ask_save_path = lambda title, initial: str(out)
+        win.ask_open_path = lambda title: str(out)
+        return win
+
+    win = window(db, store)
+    try:
+        win.export_all()
+        expect(value not in out.read_text(encoding="utf-8")
+               and store.keys()[0] not in out.read_text(encoding="utf-8"),
+               "the export holds the value or its key")
+        other_db = ScriptDB(tmp / "to.db")
+        other = window(other_db, _DictStore())
+        try:
+            other.ask_import_mode = lambda: "merge"
+            other.import_config()
+            settle()
+            expect(len(other.told) == 1 and other.told[0][0] == "Secrets to Set"
+                   and "tool: TOKEN" in other.told[0][1] and not other.asked,
+                   f"importing elsewhere told {other.told}")
+            other.import_config()
+            settle()
+            expect(len(other.told) == 1, "an import that added nothing told again")
+        finally:
+            _close_window(app, other)
+
+        win.ask_import_mode = lambda: "replace"
+        win.import_config()
+        settle()
+        expect(not win.told and not win.asked and len(store.keys()) == 1,
+               f"replacing with the same file told {win.told}, asked {win.asked}")
+        data = json.loads(out.read_text(encoding="utf-8"))
+        data["scripts"][0]["secrets"] = []
+        out.write_text(json.dumps(data), encoding="utf-8")
+        win.import_config()
+        settle()
+        expect(len(win.asked) == 1 and "TOKEN" in win.asked[0] and len(store.keys()) == 1,
+               f"a secret Replace left unused asked {win.asked}")
+        new = db.list_all()[0][0]
+        credentials.set_secret(db, store, new, "OTHER", value)
+        win.yes = True
+        win.import_config()
+        settle()
+        expect(len(win.asked) == 2 and "OTHER" in win.asked[1] and len(store.keys()) == 1,
+               f"agreeing left {len(store.keys())} values, asked {win.asked}")
+    finally:
+        _close_window(app, win)
+
+    if len(PROBLEMS) == before:
+        print("  [ok] import: names the secrets to set, keeps a returning script's, and "
+              "asks before deleting the ones nothing uses any more")
+
+
 def check_runs_on_fusion(app):
     """ST-14: the app runs on Fusion, and qt_app puts it back on an
     application that already exists. Offscreen Qt starts on Fusion anyway, so
@@ -10327,6 +10841,9 @@ def main() -> int:
     check_startup_and_log_options(app)
     check_pattern_failure(app)
     check_failure_highlights(app)
+    check_secrets_in_the_script_dialog(app)
+    check_secret_delete_offers(app)
+    check_import_says_which_secrets_are_missing(app)
     left = close_down(app)
     if left:
         PROBLEMS.append(f"still alive after closing down: {sorted(set(left))}")

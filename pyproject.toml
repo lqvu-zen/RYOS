@@ -48,13 +48,13 @@ ignore = ["E741"]
 [tool.mypy]
 python_version = "3.10"
 ignore_missing_imports = true
-# Scope: the UI-free core, the toolkit-free part of qtui, and the design
+# Scope: the UI-free core, the typed part of qtui, and the design
 # system generator. Running `mypy` with no arguments checks exactly the files
 # listed here.
 #
 # Deliberate exclusions, both verified rather than assumed:
-#   * ryos/qtui/* other than __init__ and stylesheet -- they import PySide6,
-#     which the typecheck job does not install; tests/qt_smoke.py covers them.
+#   * ryos/qtui/* other than __init__, stylesheet, scriptdialog and
+#     menuactions -- not typed yet; tests/qt_smoke.py covers them.
 #   * ryos/startup.py -- Windows-only (winreg). It passes on Windows but
 #     reports 8 `name is not defined` errors under `mypy --platform linux`,
 #     which is where the typecheck CI job runs. Check it locally with
@@ -102,6 +102,8 @@ files = [
     "ryos/scheduling.py",
     "ryos/qtui/__init__.py",
     "ryos/qtui/stylesheet.py",
+    "ryos/qtui/scriptdialog.py",
+    "ryos/qtui/menuactions.py",
     "ryos/marquee.py",
     "ryos/cardmenu.py",
     "ryos/cardstyle.py",
@@ -124,3 +126,7 @@ files = [
     "ryos/suggestion.py",
     "design-system/build.py",
 ]
+
+[[tool.mypy.overrides]]
+module = "ryos.qtui.*"
+follow_imports = "silent"

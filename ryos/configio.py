@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .cardmenu import first_names
+
 IMPORT_TITLE = "Import config"
 #: The import question, asked with buttons that name the choice. It was a
 #: Yes/No box -- "Yes = Replace, No = Merge" -- where closing it meant Merge.
@@ -40,6 +42,32 @@ def export_status(scripts: int, pipelines: int, path: str) -> str:
 
 def import_status(added: int, skipped: int) -> str:
     return f"Import done — {added} script(s) added, {skipped} skipped."
+
+
+MISSING_SECRETS_SHOWN = 10
+
+
+def missing_secrets_notice(missing) -> "tuple[str, str] | None":
+    rows = [f"{script}: {', '.join(names)}" for script, names in missing]
+    if not rows:
+        return None
+    more = len(rows) - MISSING_SECRETS_SHOWN
+    shown = rows[:MISSING_SECRETS_SHOWN] + ([f"and {more} more"] if more > 0 else [])
+    return ("Secrets to Set",
+            "An export never holds the value of a secret. These scripts need theirs set "
+            "before they can run:\n\n" + "\n".join(shown)
+            + "\n\nSet them in the script's dialog, under Advanced, or with "
+              "`ryos-cli secret set`.")
+
+
+def unused_after_import_prompt(names) -> tuple[str, str]:
+    names = list(names)
+    if len(names) == 1:
+        return (IMPORT_TITLE, f"No script uses the secret {names[0]} any more.\n\n"
+                              "Delete it from Windows Credential Manager?")
+    return (IMPORT_TITLE, f"No script uses these {len(names)} secrets any more: "
+                          f"{first_names(names)}.\n\n"
+                          "Delete them from Windows Credential Manager?")
 
 
 def delete_all_prompt(total: int, pipelines: int = 0) -> "tuple[str, str] | None":

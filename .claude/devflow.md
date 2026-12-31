@@ -51,7 +51,7 @@ Run from the repo root. All must pass before a change is reviewed.
 ```bash
 QT_QPA_PLATFORM=offscreen uv run --no-project --with pytest --with PySide6 --with cryptography pytest -q
 uvx ruff check .
-uvx mypy
+uvx --with "PySide6>=6.7,<7" mypy
 QT_QPA_PLATFORM=offscreen uv run --no-project --with PySide6 python tests/qt_smoke.py
 ```
 

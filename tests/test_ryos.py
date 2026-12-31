@@ -292,7 +292,7 @@ class TestScriptDBExportImport(unittest.TestCase):
             path = f.name
         self.db.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 8)
+        self.assertEqual(data["version"], 9)
         self.assertIn("exported_at", data)
         self.assertEqual(len(data["scripts"]), 2)
         names = [s["name"] for s in data["scripts"]]
@@ -4099,7 +4099,7 @@ class TestExportImportFidelity(unittest.TestCase):
         path = self._tmp_json()
         src.export_to_file(path)
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-        self.assertEqual(data["version"], 8)
+        self.assertEqual(data["version"], 9)
 
     def test_payload_carries_the_new_step_fields(self):
         src, _pid = self._populated_db()
@@ -6526,30 +6526,28 @@ class TestMypyScopeIsCurrent(unittest.TestCase):
         "ryos/__main__.py": "thin entry point",
         "ryos/startup.py": "Windows-only (winreg); fails --platform linux, "
                            "which is where the typecheck job runs",
-        "ryos/qtui/widgets.py": "imports PySide6, an optional dependency the "
-                                "typecheck job does not install; checked by "
+        "ryos/qtui/widgets.py": "Qt module not typed yet; checked by "
                                 "tests/qt_smoke.py instead",
-        "ryos/qtui/cards.py": "imports PySide6; same reason as qtui/widgets.py",
-        "ryos/qtui/dialogs.py": "imports PySide6; same reason",
-        "ryos/qtui/pipeline.py": "imports PySide6; same reason",
-        "ryos/qtui/shell.py": "imports PySide6; same reason",
-        "ryos/qtui/jobs.py": "imports PySide6; same reason",
-        "ryos/qtui/running.py": "imports PySide6; same reason",
-        "ryos/qtui/detail.py": "imports PySide6; same reason",
-        "ryos/qtui/rail.py": "imports PySide6; same reason",
-        "ryos/qtui/activity.py": "imports PySide6; same reason",
-        "ryos/qtui/icons.py": "imports PySide6; same reason",
-        "ryos/qtui/smalldialogs.py": "imports PySide6; same reason",
-        "ryos/qtui/quickrun.py": "imports PySide6; same reason",
-        "ryos/qtui/dragdrop.py": "imports PySide6; same reason",
-        "ryos/qtui/menus.py": "imports PySide6; same reason",
-        "ryos/qtui/scriptdialog.py": "imports PySide6; same reason",
-        "ryos/qtui/tray.py": "imports PySide6; same reason",
-        "ryos/qtui/placement.py": "imports PySide6; same reason",
-        "ryos/qtui/sections.py": "imports PySide6; same reason",
-        "ryos/qtui/theme_editor.py": "imports PySide6; same reason",
-        "ryos/qtui/appearance.py": "imports PySide6; same reason",
-        "ryos/qtui/main.py": "imports PySide6; same reason",
+        "ryos/qtui/cards.py": "Qt module not typed yet",
+        "ryos/qtui/dialogs.py": "Qt module not typed yet",
+        "ryos/qtui/pipeline.py": "Qt module not typed yet",
+        "ryos/qtui/shell.py": "Qt module not typed yet",
+        "ryos/qtui/jobs.py": "Qt module not typed yet",
+        "ryos/qtui/running.py": "Qt module not typed yet",
+        "ryos/qtui/detail.py": "Qt module not typed yet",
+        "ryos/qtui/rail.py": "Qt module not typed yet",
+        "ryos/qtui/activity.py": "Qt module not typed yet",
+        "ryos/qtui/icons.py": "Qt module not typed yet",
+        "ryos/qtui/smalldialogs.py": "Qt module not typed yet",
+        "ryos/qtui/quickrun.py": "Qt module not typed yet",
+        "ryos/qtui/dragdrop.py": "Qt module not typed yet",
+        "ryos/qtui/menus.py": "Qt module not typed yet",
+        "ryos/qtui/tray.py": "Qt module not typed yet",
+        "ryos/qtui/placement.py": "Qt module not typed yet",
+        "ryos/qtui/sections.py": "Qt module not typed yet",
+        "ryos/qtui/theme_editor.py": "Qt module not typed yet",
+        "ryos/qtui/appearance.py": "Qt module not typed yet",
+        "ryos/qtui/main.py": "Qt module not typed yet",
     }
 
     def _scope(self):
@@ -13488,10 +13486,24 @@ class TestScriptSecretStorage(unittest.TestCase):
         self.db.delete_all()
         self.assertEqual(self.rows(), [])
 
-    def test_import_replace_forgets_its_groups_only(self):
+    def new_id(self, name="S"):
+        return max(r[0] for r in self.db.list_all() if r[1] == name)
+
+    def test_import_replace_keeps_the_key_of_a_script_it_brings_back(self):
         path = self.tmp / "out.json"
         self.db.export_to_file(str(path), group_name="G")
         self.assertNotIn("k1", path.read_text(encoding="utf-8"))
+        self.db.import_from_file(str(path), replace=True)
+        self.assertEqual(self.rows(), [(self.other, "TOKEN", "k2"),
+                                       (self.new_id(), "TOKEN", "k1")])
+
+    def test_import_replace_without_secrets_forgets_its_groups_only(self):
+        path = self.tmp / "out.json"
+        self.db.export_to_file(str(path), group_name="G")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        del data["scripts"][0]["secrets"]
+        data["version"] = 8
+        path.write_text(json.dumps(data), encoding="utf-8")
         self.db.import_from_file(str(path), replace=True)
         self.assertEqual(self.rows(), [(self.other, "TOKEN", "k2")])
 
@@ -13523,6 +13535,433 @@ class TestScriptSecretStorage(unittest.TestCase):
             with self.subTest(name=bad_name), self.assertRaises(ValueError):
                 credentials.set_secret(self.db, store, sid, bad_name, bad_value)
         self.assertEqual(len(store.held), 1)
+
+
+class _FailingStore(MemoryStore):
+    def __init__(self, *fails):
+        super().__init__()
+        self.fails = set(fails)
+
+    def _check(self, call):
+        if call in self.fails:
+            raise credentials.CredentialError("Access is denied.")
+
+    def read(self, key):
+        self._check("read")
+        return super().read(key)
+
+    def write(self, key, value, label):
+        self._check("write")
+        super().write(key, value, label)
+
+    def delete(self, key):
+        self._check("delete")
+        return super().delete(key)
+
+    def keys(self):
+        self._check("keys")
+        return super().keys()
+
+
+class _SecretRules(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.store = MemoryStore()
+        self.a = self.db.add("A", "/a.py", "", "", "G")
+        self.b = self.db.add("B", "/b.py", "", "", "G")
+
+    def refer(self, sid, name, key, value=None):
+        self.db.set_script_secret(sid, name, key)
+        if value is not None:
+            self.store.held[key] = value
+
+
+class TestUnusedSecrets(_SecretRules):
+    def test_a_key_a_clone_still_uses_stays_until_the_clone_is_gone(self):
+        self.refer(self.a, "TOKEN", "k1", "first value")
+        twin = cardmenu.clone(self.db, cardmenu.SCRIPT, self.a)
+        self.assertEqual(credentials.only_used_by(self.db, self.store, [self.a]), {})
+        self.assertEqual(credentials.only_used_by(self.db, self.store, [self.a, twin]),
+                         {"k1": "TOKEN"})
+        self.db.delete(self.a)
+        self.assertIsNone(credentials.discard_unused(self.db, self.store, {"k1": "TOKEN"}))
+        self.assertEqual(self.store.held, {"k1": "first value"})
+        self.db.delete(twin)
+        self.assertIsNone(credentials.discard_unused(self.db, self.store, {"k1": "TOKEN"}))
+        self.assertEqual(self.store.held, {})
+
+    def test_only_what_the_given_scripts_alone_use(self):
+        self.refer(self.a, "ONE", "k1", "value one")
+        self.refer(self.a, "SHARED", "k2", "value two")
+        self.refer(self.b, "SHARED", "k2")
+        self.refer(self.b, "THREE", "k3", "value three")
+        self.refer(self.b, "NOT_HERE", "k4")
+
+        def found(*ids):
+            return credentials.only_used_by(self.db, self.store, ids)
+
+        self.assertEqual(found(), {})
+        self.assertEqual(found(self.a), {"k1": "ONE"})
+        self.assertEqual(found(self.b), {"k3": "THREE"})
+        self.assertEqual(found(self.a, self.b), {"k1": "ONE", "k2": "SHARED", "k3": "THREE"})
+        self.assertEqual(credentials.only_used_by(
+            self.db, credentials.NoStore(), [self.a, self.b]), {})
+        self.assertEqual(credentials.only_used_by(
+            self.db, _FailingStore("keys"), [self.b]), {"k3": "THREE", "k4": "NOT_HERE"})
+
+    def test_what_a_replace_leaves_unused(self):
+        self.refer(self.a, "KEPT", "k1", "value one")
+        self.store.held["k2"] = "value two"
+        before = {"k1": "KEPT", "k2": "GONE", "k3": "NEVER_SET"}
+        self.assertEqual(credentials.no_longer_used(self.db, self.store, before),
+                         {"k2": "GONE"})
+        self.assertEqual(
+            credentials.no_longer_used(self.db, _FailingStore("keys"), before),
+            {"k2": "GONE", "k3": "NEVER_SET"})
+        self.assertEqual(
+            credentials.no_longer_used(self.db, credentials.NoStore(), before), {})
+
+    def test_a_delete_that_fails_is_said(self):
+        store = _FailingStore("delete")
+        self.assertEqual(
+            credentials.discard_unused(self.db, store, {"k1": "ONE"}),
+            "The secret ONE could not be deleted from Windows Credential Manager: "
+            "Access is denied.")
+        self.assertEqual(
+            credentials.discard_unused(self.db, store, {"k1": "ONE", "k2": "TWO"}),
+            "The secrets ONE, TWO could not be deleted from Windows Credential Manager: "
+            "Access is denied.")
+
+    def test_who_else_uses_one(self):
+        self.refer(self.a, "TOKEN", "k1")
+        self.refer(self.b, "TOKEN", "k9")
+        self.assertEqual(credentials.also_used_by(self.db, self.a, "TOKEN"), [])
+        cardmenu.clone(self.db, cardmenu.SCRIPT, self.a)
+        self.assertEqual(credentials.also_used_by(self.db, self.a, "token"), ["A (copy)"])
+        self.assertIsNone(credentials.shared_note([]))
+        self.assertEqual(credentials.shared_note(["X"]),
+                         "Also used by 'X'. It gets the new value too.")
+        self.assertEqual(credentials.shared_note(["X", "Y"]),
+                         "Also used by 'X' and 'Y'. They get the new value too.")
+        self.assertEqual(credentials.shared_note(["X", "Y", "Z", "V", "W"]),
+                         "Also used by 'X', 'Y', 'Z' and 2 more. They get the new value too.")
+
+    def test_the_states_never_hold_a_value(self):
+        self.refer(self.a, "HERE", "k1", "first value")
+        self.refer(self.a, "GONE", "k2")
+        self.assertEqual(credentials.states(self.db, self.store, self.a),
+                         {"GONE": "missing", "HERE": "set"})
+        self.assertEqual(credentials.states(self.db, _FailingStore("read"), self.a),
+                         {"GONE": "unreadable", "HERE": "unreadable"})
+        with mock.patch.object(self.store, "read",
+                               side_effect=credentials.ChangedOutside("x")):
+            self.assertEqual(credentials.states(self.db, self.store, self.a),
+                             {"GONE": "changed", "HERE": "changed"})
+
+    def test_setting_one_for_a_script_that_is_gone_writes_nothing(self):
+        self.db.delete(self.a)
+        with self.assertRaises(ValueError) as caught:
+            credentials.set_secret(self.db, self.store, self.a, "TOKEN", "a long value")
+        self.assertEqual(str(caught.exception), "The script is gone.")
+        self.assertEqual(self.store.held, {})
+        self.assertEqual(self.db.secret_references(), [])
+
+    def test_names(self):
+        self.assertEqual(credentials.name_problem(" "), "The name is missing.")
+        self.assertIsNone(credentials.name_problem("TOKEN_2"))
+        self.assertIn("a name Windows needs", credentials.name_problem("Path"))
+
+    def test_references(self):
+        self.refer(self.b, "TOKEN", "k2")
+        self.refer(self.a, "TOKEN", "k1")
+        self.assertEqual(self.db.secret_references(),
+                         [(self.a, "A", "TOKEN", "k1"), (self.b, "B", "TOKEN", "k2")])
+        self.db.remove_script_secret(self.a, "token")
+        self.assertEqual(self.db.secret_references(), [(self.b, "B", "TOKEN", "k2")])
+
+
+class TestSecretWording(unittest.TestCase):
+    def test_the_offer_when_deleting(self):
+        self.assertEqual(cardmenu.secrets_offer(["TOKEN"], 1),
+                         "Also delete the secret TOKEN, which nothing else uses")
+        self.assertEqual(cardmenu.secrets_offer(["B", "A"], 2),
+                         "Also delete the 2 secrets nothing else uses: A, B")
+        self.assertEqual(cardmenu.secrets_offer(["A", "B", "C", "D"], 4),
+                         "Also delete the 4 secrets nothing else uses: A, B, C and 1 more")
+        self.assertEqual(cardmenu.secrets_offer(["TOKEN", "TOKEN"], 2),
+                         "Also delete the 2 secrets nothing else uses: TOKEN")
+
+    def test_the_import_notice(self):
+        self.assertIsNone(configio.missing_secrets_notice([]))
+        title, text = configio.missing_secrets_notice([("deploy", ["API", "TOKEN"])])
+        self.assertEqual(title, "Secrets to Set")
+        self.assertIn("\n\ndeploy: API, TOKEN\n\n", text)
+        self.assertIn("under Advanced", text)
+        self.assertIn("ryos-cli secret set", text)
+        _title, ten = configio.missing_secrets_notice([(f"s{i}", ["T"]) for i in range(10)])
+        self.assertIn("s9: T", ten)
+        self.assertNotIn("more", ten)
+        _title, many = configio.missing_secrets_notice([(f"s{i}", ["T"]) for i in range(12)])
+        self.assertIn("s9: T\nand 2 more\n", many)
+        self.assertNotIn("s10", many)
+
+    def test_the_question_after_a_replace(self):
+        self.assertEqual(
+            configio.unused_after_import_prompt(["TOKEN"]),
+            ("Import config", "No script uses the secret TOKEN any more.\n\n"
+                              "Delete it from Windows Credential Manager?"))
+        self.assertIn("these 4 secrets any more: A, B, C and 1 more.",
+                      configio.unused_after_import_prompt(["A", "B", "C", "D"])[1])
+
+    def test_the_fold_counts_them(self):
+        one = scriptform.ScriptForm(env_text="A=1", secrets=("TOKEN",))
+        self.assertEqual(scriptform.advanced_summary(one),
+                         "1 environment variable · 1 secret")
+        two = scriptform.ScriptForm(secrets=("A", "B"))
+        self.assertEqual(scriptform.advanced_summary(two), "2 secrets")
+        self.assertTrue(scriptform.opens_advanced(two))
+
+    def test_the_form_loads_names_and_never_writes_them(self):
+        db = _make_db()
+        sid = db.add("S", "/s.py", "", "")
+        db.set_script_secret(sid, "TOKEN", "k1")
+        form = scriptform.load_form(db, sid)
+        self.assertEqual(form.secrets, ("TOKEN",))
+        self.assertNotIn("k1", repr(form))
+        form.secrets = ("OTHER",)
+        scriptform.save_form(db, sid, form)
+        self.assertEqual(db.script_secrets(sid), {"TOKEN": "k1"})
+
+
+class TestSecretEdits(_SecretRules):
+    VALUE = "hunter2-long-value"
+
+    def edits(self):
+        return credentials.SecretEdits(credentials.states(self.db, self.store, self.a))
+
+    def test_nothing_is_written_before_apply(self):
+        self.refer(self.a, "OLD", "k1", "first value")
+        edits = self.edits()
+        self.assertFalse(edits.pending)
+        edits.add("NEW", self.VALUE)
+        edits.remove("OLD")
+        self.assertTrue(edits.pending)
+        self.assertEqual(edits.names, ("NEW",))
+        self.assertEqual(self.store.held, {"k1": "first value"})
+        self.assertEqual(self.db.script_secrets(self.a), {"OLD": "k1"})
+        self.assertIsNone(edits.apply(self.db, self.store, self.a))
+        self.assertFalse(edits.pending)
+        ((name, key),) = self.db.script_secrets(self.a).items()
+        self.assertEqual((name, self.store.held), ("NEW", {key: self.VALUE}))
+
+    def test_clear_forgets_it_all(self):
+        self.refer(self.a, "OLD", "k1", "first value")
+        edits = self.edits()
+        edits.add("NEW", self.VALUE)
+        edits.remove("OLD")
+        edits.clear()
+        self.assertEqual((edits.pending, edits.names), (False, ("OLD",)))
+        edits.apply(self.db, self.store, self.a)
+        self.assertEqual(self.store.held, {"k1": "first value"})
+
+    def test_labels_say_the_state_and_nothing_shows_a_value(self):
+        self.refer(self.a, "GONE", "k1")
+        self.refer(self.a, "HERE", "k2", "first value")
+        edits = self.edits()
+        edits.add("NEW", self.VALUE)
+        self.assertEqual([edits.label(n) for n in edits.names],
+                         ["GONE (missing)", "HERE", "NEW (new value)"])
+        self.assertEqual(repr(edits), "SecretEdits(GONE (missing), HERE, NEW (new value))")
+        self.assertEqual(credentials.SecretEdits({"X": "changed", "Y": "unreadable"}).label("X"),
+                         "X (changed outside RYOS)")
+        self.assertEqual(credentials.SecretEdits({"Y": "unreadable"}).label("Y"),
+                         "Y (cannot be read)")
+
+    def test_what_is_refused(self):
+        self.refer(self.a, "TOKEN", "k1", "first value")
+        edits = self.edits()
+        for call, words in (
+                (lambda: edits.add("token", self.VALUE), "Use Replace"),
+                (lambda: edits.add("", self.VALUE), "The name is missing."),
+                (lambda: edits.add("OTHER", "abc"), "too short"),
+                (lambda: edits.replace("TOKEN", "abc"), "too short"),
+                (lambda: edits.replace("OTHER", self.VALUE), "no secret OTHER")):
+            with self.subTest(words=words), self.assertRaises(ValueError) as caught:
+                call()
+            self.assertIn(words, str(caught.exception))
+            self.assertNotIn("hunter2", str(caught.exception))
+        self.assertFalse(edits.pending)
+
+    def test_replace_reaches_a_clone_and_remove_then_add_does_not(self):
+        self.refer(self.a, "TOKEN", "k1", "first value")
+        self.refer(self.b, "TOKEN", "k1")
+        edits = self.edits()
+        edits.replace("token", "second value")
+        self.assertIsNone(edits.apply(self.db, self.store, self.a))
+        self.assertEqual(self.store.held, {"k1": "second value"})
+        edits.remove("TOKEN")
+        edits.add("TOKEN", "third value")
+        self.assertIsNone(edits.apply(self.db, self.store, self.a))
+        key = self.db.script_secrets(self.a)["TOKEN"]
+        self.assertNotEqual(key, "k1")
+        self.assertEqual(self.store.held, {"k1": "second value", key: "third value"})
+        self.assertEqual(self.db.script_secrets(self.b), {"TOKEN": "k1"})
+
+    def test_only_a_secret_it_still_has_shares_its_key(self):
+        self.refer(self.a, "TOKEN", "k1", "first value")
+        edits = self.edits()
+        edits.replace("TOKEN", "second value")
+        self.assertTrue(edits.shares_key("TOKEN"))
+        edits.remove("TOKEN")
+        edits.add("TOKEN", "third value")
+        self.assertFalse(edits.shares_key("TOKEN"))
+        self.assertEqual(edits.waiting, ("TOKEN",))
+
+    def test_a_store_failure_keeps_the_rest_pending(self):
+        self.store = _FailingStore()
+        self.refer(self.a, "OLD", "k1", "first value")
+        edits = self.edits()
+        edits.remove("OLD")
+        edits.add("ONE", self.VALUE)
+        edits.add("TWO", "another value")
+        self.store.fails = {"write"}
+        self.assertEqual(edits.apply(self.db, self.store, self.a),
+                         "The script was saved, but the secret ONE was not: "
+                         "Access is denied.")
+        self.assertEqual((edits.pending, edits.names), (True, ("ONE", "TWO")))
+        self.assertEqual((self.store.held, self.db.script_secrets(self.a)), ({}, {}))
+        self.store.fails = set()
+        self.assertIsNone(edits.apply(self.db, self.store, self.a))
+        self.assertEqual(sorted(self.store.held.values()), ["another value", self.VALUE])
+        self.assertEqual(sorted(self.db.script_secrets(self.a)), ["ONE", "TWO"])
+
+    def test_a_value_the_store_keeps_is_said_and_the_rest_is_saved(self):
+        self.store = _FailingStore("delete")
+        self.refer(self.a, "OLD", "k1", "first value")
+        edits = self.edits()
+        edits.remove("OLD")
+        edits.add("NEW", self.VALUE)
+        self.assertIn("The secret OLD could not be deleted",
+                      edits.apply(self.db, self.store, self.a))
+        self.assertFalse(edits.pending)
+        self.assertEqual(list(self.db.script_secrets(self.a)), ["NEW"])
+
+
+class TestSecretsInExports(_SecretRules):
+    def write(self, *scripts, version=9):
+        path = self.tmp / "in.json"
+        path.write_text(json.dumps({"version": version, "scripts": list(scripts)}),
+                        encoding="utf-8")
+        return str(path)
+
+    @staticmethod
+    def entry(name, **fields):
+        return {"name": name, "path": f"/{name}.py", "group_name": "New", **fields}
+
+    def test_an_export_has_names_and_no_value_or_key(self):
+        self.refer(self.a, "ZED", "key-one", "hunter2-long-value")
+        self.refer(self.a, "API", "key-two", "other-long-value")
+        for group in (None, "G"):
+            with self.subTest(group=group):
+                path = self.tmp / "out.json"
+                self.db.export_to_file(str(path), group_name=group)
+                raw = path.read_bytes()
+                for hidden in (b"hunter2-long-value", b"other-long-value", b"key-one",
+                               b"key-two"):
+                    self.assertNotIn(hidden, raw)
+                self.assertEqual([s["secrets"] for s in json.loads(raw)["scripts"]],
+                                 [["API", "ZED"], []])
+
+    def test_an_import_refers_to_secrets_that_are_missing(self):
+        path = self.write(self.entry("one", secrets=["TOKEN", "API"]), self.entry("two"),
+                          self.entry("three", secrets=["TOKEN"]))
+        self.assertEqual(self.db.import_from_file(path), (3, 0))
+        ids = {r[1]: r[0] for r in self.db.list_all()}
+        keys = [r[3] for r in self.db.secret_references()]
+        self.assertEqual(len(set(keys)), 3)
+        self.assertEqual(credentials.missing_in(self.db, self.store, ids.values()),
+                         [("one", ["API", "TOKEN"]), ("three", ["TOKEN"])])
+        self.assertEqual(credentials.missing_in(self.db, self.store, [ids["two"]]), [])
+        credentials.set_secret(self.db, self.store, ids["three"], "TOKEN", "a long value")
+        self.assertEqual(credentials.missing_in(self.db, self.store, [ids["three"]]), [])
+        self.assertIn(self.db.script_secrets(ids["three"])["TOKEN"], keys)
+
+    def test_unusable_secrets_are_dropped(self):
+        for raw, kept in (("TOKEN", []), ({"TOKEN": "x"}, []), (None, []), (7, []),
+                          (["OK", "ok", "PATH", "9x", "A=b", "", 5, None, ["X"], "x" * 65,
+                            "TWO"], ["OK", "TWO"])):
+            with self.subTest(raw=raw):
+                self.db.delete_all()
+                self.db.import_from_file(self.write(self.entry("s", secrets=raw)))
+                self.assertEqual([r[2] for r in self.db.secret_references()], kept)
+
+    def test_a_version_8_file_brings_none(self):
+        self.assertEqual(self.db.import_from_file(self.write(self.entry("s"), version=8)),
+                         (1, 0))
+        self.assertEqual(self.db.secret_references(), [])
+
+    def test_replace_keeps_keys_only_for_the_same_script_and_name(self):
+        self.refer(self.a, "TOKEN", "k1")
+        self.refer(self.b, "TOKEN", "k2")
+        path = self.write(
+            {"name": "A", "path": "/a.py", "group_name": "G", "secrets": ["token", "NEW"]},
+            {"name": "B", "path": "/moved.py", "group_name": "G", "secrets": ["TOKEN"]})
+        self.db.import_from_file(path, replace=True)
+        found = {(script, name): key for _i, script, name, key in self.db.secret_references()}
+        self.assertEqual(found[("A", "token")], "k1")
+        self.assertEqual(len(found), 3)
+        self.assertFalse({"k1", "k2"} & {found[("A", "NEW")], found[("B", "TOKEN")]})
+
+    def twins_after_a_round_trip(self, *secrets, swapped=False):
+        self.db.delete_all()
+        ids = [self.db.add("T", "/t.py", "", "", "G") for _ in secrets]
+        for sid, held in zip(ids, secrets):
+            for name, key in held.items():
+                self.refer(sid, name, key)
+        path = self.tmp / "out.json"
+        self.db.export_to_file(str(path))
+        if swapped:
+            self.db.swap_order(*ids)
+        self.db.import_from_file(str(path), replace=True)
+        return [r[3] for r in self.db.secret_references()]
+
+    def test_replace_never_guesses_between_twins_with_different_secrets(self):
+        for swapped in (False, True):
+            for secrets in (({"TOKEN": "k1"}, {"TOKEN": "k2"}),
+                            ({"TOKEN": "k1"}, {"TOKEN": "k1", "API": "k2"})):
+                with self.subTest(swapped=swapped, secrets=secrets):
+                    keys = self.twins_after_a_round_trip(*secrets, swapped=swapped)
+                    self.assertEqual(len(set(keys)), sum(map(len, secrets)))
+                    self.assertFalse({"k1", "k2"} & set(keys))
+        self.assertEqual(len(self.twins_after_a_round_trip({"TOKEN": "k1"}, {})), 1)
+        self.assertNotIn("k1", [r[3] for r in self.db.secret_references()])
+
+    def test_replace_keeps_the_key_twins_share(self):
+        for swapped in (False, True):
+            with self.subTest(swapped=swapped):
+                self.assertEqual(self.twins_after_a_round_trip(
+                    {"TOKEN": "k1"}, {"token": "k1"}, swapped=swapped), ["k1", "k1"])
+
+    def test_replace_with_another_number_of_twins_gives_each_a_fresh_key(self):
+        twin = {"name": "T", "path": "/t.py", "group_name": "G", "secrets": ["TOKEN"]}
+        for here, coming in ((2, 1), (1, 2), (3, 2)):
+            with self.subTest(here=here, coming=coming):
+                self.db.delete_all()
+                old = [f"k{i}" for i in range(here)]
+                for key in old:
+                    self.refer(self.db.add("T", "/t.py", "", "", "G"), "TOKEN", key,
+                               "a long value")
+                self.db.import_from_file(self.write(*[twin] * coming), replace=True)
+                keys = [r[3] for r in self.db.secret_references()]
+                self.assertEqual(len(set(keys)), coming)
+                self.assertFalse(set(keys) & set(old))
+                ids = [r[0] for r in self.db.list_all()]
+                self.assertEqual(credentials.missing_in(self.db, self.store, ids),
+                                 [("T", ["TOKEN"])] * coming)
 
 
 class TestSecretsReachTheSteps(unittest.TestCase):

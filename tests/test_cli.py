@@ -1473,6 +1473,236 @@ class TestSecrets(unittest.TestCase):
         self.assertNotIn("hunter2-long-value", done.stdout + done.stderr)
 
 
+class TestSecretCommand(unittest.TestCase):
+    VALUE = TestSecrets.VALUE
+    script = TestSecrets.script
+    log_everything = TestSecrets.log_everything
+
+    def setUp(self):
+        TestSecrets.setUp(self)
+        self.log_everything()
+        self.typed = None
+        self.answers = []
+        self.questions = []
+        self.said = []
+        self.sid = self.script()
+
+    def ryos(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+
+        def ask(question):
+            self.questions.append(question)
+            answer = self.answers.pop(0) if self.answers else None
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        def ask_secret(question):
+            self.questions.append(question)
+            if isinstance(self.typed, BaseException):
+                raise self.typed
+            return self.typed
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv), db=self.db, settings={}, out=out, err=err,
+                            notify_window=lambda: None, rebuild_window=lambda: None,
+                            secrets=self.store, ask=ask, ask_secret=ask_secret)
+        self.said.append(out.getvalue() + err.getvalue())
+        return code, out.getvalue(), err.getvalue()
+
+    def nothing_holds(self, value):
+        for handler in logging.getLogger("ryos").handlers:
+            handler.flush()
+        self.assertNotIn(value, "".join(self.said + self.questions))
+        for path in self.data.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(value.encode(), path.read_bytes(), path.name)
+
+    def set_token(self, value=TestSecrets.VALUE):
+        self.typed = value
+        return self.ryos("secret", "set", "deploy", "TOKEN")
+
+    def test_set_replace_list_and_remove(self):
+        self.assertEqual(self.set_token(), (0, "Saved the secret TOKEN for A/deploy.\n", ""))
+        self.assertEqual(self.questions, ["Value for TOKEN: "])
+        ((_name, key),) = self.db.script_secrets(self.sid).items()
+        self.assertEqual(self.store.held, {key: "hunter2-long-value"})
+        self.assertEqual(self.set_token("second-long-value")[0], 0)
+        self.assertEqual(self.store.held, {key: "second-long-value"})
+        self.db.set_script_secret(self.sid, "OTHER_ONE", "gone")
+        self.assertEqual(self.ryos("secret", "list", "deploy"),
+                         (0, "OTHER_ONE  missing\nTOKEN      set\n", ""))
+        _, out, _ = self.ryos("secret", "list", "deploy", "--json")
+        self.assertEqual(json.loads(out), [{"name": "OTHER_ONE", "state": "missing"},
+                                           {"name": "TOKEN", "state": "set"}])
+        self.assertNotIn(key, "".join(self.said))
+        self.assertEqual(
+            self.ryos("secret", "remove", "deploy", "token", "--yes"),
+            (0, "Removed the secret TOKEN from A/deploy. Its value is deleted.\n", ""))
+        self.assertEqual(self.store.held, {})
+        self.assertEqual(list(self.db.script_secrets(self.sid)), ["OTHER_ONE"])
+        self.nothing_holds("hunter2-long-value")
+        self.nothing_holds("second-long-value")
+
+    def test_a_script_with_none(self):
+        self.assertEqual(self.ryos("secret", "list", "deploy")[1], "A/deploy has no secrets.\n")
+        code, _, err = self.ryos("secret", "remove", "deploy", "TOKEN", "--yes")
+        self.assertEqual(code, 125)
+        self.assertIn("has no secret of that name (it has: none)", err)
+
+    def test_a_shared_one_is_named_first_and_stays_on_removal(self):
+        self.set_token()
+        self.db.create_group("B")
+        twin = self.db.add("twin", "/t.py", "", "", "B")
+        self.db.set_script_secret(twin, "TOKEN", self.db.script_secrets(self.sid)["TOKEN"])
+        self.assertIn("Also used by 'twin'. It gets the new value too.\n", self.set_token()[1])
+        self.assertEqual(self.ryos("secret", "remove", "deploy", "TOKEN")[0], 125)
+        self.answers = [False]
+        self.assertIn("Left as it was", self.ryos("secret", "remove", "deploy", "TOKEN")[2])
+        self.assertEqual(list(self.db.script_secrets(self.sid)), ["TOKEN"])
+        self.answers = [True]
+        code, out, _ = self.ryos("secret", "remove", "deploy", "TOKEN")
+        self.assertEqual((code, self.questions[-1]),
+                         (0, "Remove the secret TOKEN from A/deploy? Its value stays, "
+                             "because 'twin' uses it."))
+        self.assertIn("Its value stays, because 'twin' uses it.", out)
+        self.assertEqual(list(self.store.held.values()), ["hunter2-long-value"])
+
+    def test_a_value_on_the_command_line_is_refused_without_repeating_it(self):
+        self.typed = "never asked"
+        for argv in (("set", "deploy", "TOKEN=hunter2-long-value"),
+                     ("set", "deploy", "hunter2-long-value"),
+                     ("set", "deploy", "TOKEN", "hunter2-long-value"),
+                     ("set", "deploy", "TOKEN", "--value", "hunter2-long-value"),
+                     ("set", "deploy", "TOKEN", "--value=hunter2-long-value"),
+                     ("set", "deploy", "TOKEN", "-hunter2-long-value"),
+                     ("TOKEN", "hunter2-long-value"), ("hunter2-long-value",),
+                     ("remove", "deploy", "TOKEN", "--yes=hunter2-long-value")):
+            with self.subTest(argv=argv):
+                code, out, err = self.ryos("secret", *argv)
+                self.assertEqual((code, out), (125, ""))
+                self.assertNotIn("unter2", err)
+                self.assertTrue(err.startswith("ryos: "))
+        self.assertEqual((self.questions, self.store.held), ([], {}))
+        self.assertEqual(self.db.script_secrets(self.sid), {})
+
+    def test_help_still_shows(self):
+        code, out, _ = self.ryos("secret", "set", "--help")
+        self.assertEqual(code, 0)
+        self.assertIn("SCRIPT NAME", out)
+
+    def test_refusals_and_ctrl_c_save_nothing(self):
+        code, _, err = self.ryos("secret", "set", "deploy", "TOKEN")
+        self.assertEqual(code, 125)
+        self.assertIn("needs you at a terminal", err)
+        self.typed = "abc"
+        self.assertIn("too short", self.ryos("secret", "set", "deploy", "TOKEN")[2])
+        self.assertEqual(self.ryos("secret", "set", "nobody", "TOKEN")[0], 125)
+        self.assertEqual(self.ryos("secret", "set", "deploy", "PATH")[0], 125)
+        self.typed = KeyboardInterrupt()
+        code, out, err = self.ryos("secret", "set", "deploy", "TOKEN")
+        self.assertEqual((code, out, err), (130, "", "\nryos: Left as it was.\n"))
+        self.assertEqual((self.store.held, self.db.script_secrets(self.sid)), ({}, {}))
+
+    def test_a_store_that_fails_is_said(self):
+        self.typed = self.VALUE
+        self.store = credentials.NoStore()
+        code, _, err = self.ryos("secret", "set", "deploy", "TOKEN")
+        self.assertEqual((code, err), (125, "ryos: Secrets need Windows Credential Manager.\n"))
+        self.assertEqual(self.db.script_secrets(self.sid), {})
+        self.store = MemoryStore()
+        self.set_token()
+        with unittest.mock.patch.object(
+                self.store, "delete", side_effect=credentials.CredentialError("No.")):
+            code, out, err = self.ryos("remove", "deploy", "--yes")
+        self.assertEqual((code, out), (1, "Removed A/deploy.\n"))
+        self.assertIn("The secret TOKEN could not be deleted", err)
+
+    def test_remove_asks_about_the_secrets_nothing_else_uses(self):
+        self.set_token()
+        self.answers = [False]
+        self.ryos("remove", "deploy")
+        self.assertEqual(self.questions[1:], ["Remove A/deploy?"])
+        self.answers = [True, False]
+        code, out, _ = self.ryos("remove", "deploy")
+        self.assertEqual(self.questions[-1],
+                         "Also delete the secret TOKEN, which nothing else uses?")
+        self.assertEqual((code, out), (0, "Removed A/deploy.\n"))
+        self.assertEqual(list(self.store.held.values()), ["hunter2-long-value"])
+        self.store.held.clear()
+        for answers, extra in (([True, True], ()), ([], ("--yes",))):
+            with self.subTest(extra=extra):
+                self.sid = self.script()
+                self.set_token()
+                self.answers = answers
+                self.assertEqual(self.ryos("remove", "deploy", *extra)[1],
+                                 "Removed A/deploy. Deleted its secret TOKEN.\n")
+                self.assertEqual(self.store.held, {})
+
+    def test_ctrl_c_at_either_question_of_remove_changes_nothing(self):
+        self.set_token()
+        held = dict(self.store.held)
+        for answers, question in (
+                ([KeyboardInterrupt()], "Remove A/deploy?"),
+                ([True, KeyboardInterrupt()],
+                 "Also delete the secret TOKEN, which nothing else uses?")):
+            with self.subTest(question=question):
+                self.answers = answers
+                self.assertEqual(self.ryos("remove", "deploy"),
+                                 (130, "", "\nryos: Left as it was.\n"))
+                self.assertEqual(self.questions[-1], question)
+                self.assertIsNotNone(self.db.get(self.sid))
+                self.assertEqual(list(self.db.script_secrets(self.sid)), ["TOKEN"])
+                self.assertEqual(self.store.held, held)
+
+    def test_remove_keeps_a_secret_another_script_uses(self):
+        self.set_token()
+        twin = self.db.add("twin", "/t.py", "", "", "A")
+        self.db.set_script_secret(twin, "TOKEN", self.db.script_secrets(self.sid)["TOKEN"])
+        self.assertEqual(self.ryos("remove", "deploy", "--yes")[1], "Removed A/deploy.\n")
+        self.assertEqual(list(self.store.held.values()), ["hunter2-long-value"])
+
+
+class TestHiddenPrompt(unittest.TestCase):
+    def ask(self, *, tty=True, more=False, **getpass):
+        stdin = unittest.mock.Mock()
+        stdin.isatty.return_value = tty
+        with unittest.mock.patch.object(sys, "stdin", stdin), \
+                unittest.mock.patch("ryos.cli.getpass.getpass", **getpass) as asked, \
+                unittest.mock.patch("ryos.cli._more_was_typed", return_value=more):
+            self.asked = asked
+            return cli._ask_hidden("Value: ")
+
+    def test_no_terminal_is_never_asked(self):
+        self.assertIsNone(self.ask(tty=False, return_value="a value"))
+        self.asked.assert_not_called()
+
+    def test_a_terminal_that_would_show_it_is_refused(self):
+        import getpass
+        import warnings
+
+        def shows(_question):
+            warnings.warn("echoed", getpass.GetPassWarning)
+            return "a value"
+        self.assertIsNone(self.ask(side_effect=shows))
+        self.assertEqual(self.ask(return_value="a value"), "a value")
+
+    def test_a_pasted_second_line_is_refused(self):
+        with self.assertRaises(cli.manage.ManageError) as caught:
+            self.ask(return_value="first line", more=True)
+        self.assertIn("more than one line", str(caught.exception))
+        self.assertNotIn("first line", str(caught.exception))
+
+    @unittest.skipUnless(sys.platform == "win32", "msvcrt is Windows'")
+    def test_what_is_left_is_thrown_away(self):
+        import msvcrt
+        left = list("rest\r")
+        with unittest.mock.patch.object(msvcrt, "kbhit", lambda: bool(left)), \
+                unittest.mock.patch.object(msvcrt, "getwch", lambda: left.pop(0)):
+            self.assertTrue(cli._more_was_typed())
+            self.assertEqual(left, [])
+            self.assertFalse(cli._more_was_typed())
+
+
 class TestTheRealEntryPoint(unittest.TestCase):
     def test_takes_no_lock_writes_no_startup_entry_and_imports_no_qt(self):
         data = Path(tempfile.mkdtemp())

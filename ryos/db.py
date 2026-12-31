@@ -2,9 +2,11 @@
 import json
 import os
 import sqlite3
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from uuid import uuid4
 
 from . import failurepatterns, pipelineparams, runoutput
 from .logger import get_logger
@@ -300,6 +302,34 @@ def _copy_pipeline_params(conn, src: int, dst: int) -> None:
     conn.execute("INSERT INTO pipeline_params (pipeline_id, name, default_value, sort_order) "
                  "SELECT ?, name, default_value, sort_order FROM pipeline_params "
                  "WHERE pipeline_id=? ORDER BY sort_order ASC, id ASC", (dst, src))
+
+
+def _usable_secret_names(raw) -> list[str]:
+    names: dict[str, str] = {}
+    for name in raw if isinstance(raw, list) else []:
+        if isinstance(name, str) and pipelineparams.name_problem(name) is None:
+            names.setdefault(name.upper(), name)
+    return list(names.values())
+
+
+def _secret_keys_by_identity(conn) -> dict[tuple[str, str, str], list[dict[str, str]]]:
+    found: dict[tuple[str, str, str], list[dict[str, str]]] = {}
+    for sid, group, path, name in conn.execute(
+            "SELECT id, COALESCE(group_name,''), path, name FROM scripts").fetchall():
+        keys = {secret.upper(): key for secret, key in conn.execute(
+            "SELECT name, secret_key FROM script_secrets WHERE script_id=?", (sid,))}
+        found.setdefault((group, path, name), []).append(keys)
+    return found
+
+
+def _identity(script: dict) -> tuple[str, str, str]:
+    return script.get("group_name") or "", script["path"], script["name"]
+
+
+def _kept_secret_keys(conn, scripts: list[dict]) -> dict[tuple[str, str, str], dict[str, str]]:
+    coming = Counter(_identity(s) for s in scripts)
+    return {identity: twins[0] for identity, twins in _secret_keys_by_identity(conn).items()
+            if len(twins) == coming[identity] and all(keys == twins[0] for keys in twins)}
 
 
 def _migrate_script_secrets(conn):
@@ -657,6 +687,9 @@ class ScriptDB:
                     "SELECT COALESCE(fail_on_common, 0) FROM scripts WHERE id=?",
                     (s[0],),
                 ).fetchone()[0]
+                secrets = [r[0] for r in conn.execute(
+                    "SELECT name FROM script_secrets WHERE script_id=? ORDER BY name",
+                    (s[0],))]
                 script_data.append({
                     "name": s[1], "path": s[2], "params": s[3],
                     "interpreter": s[4], "order_index": s[5],
@@ -667,6 +700,7 @@ class ScriptDB:
                     "presets": [{"label": lbl, "params": prm} for lbl, prm in presets],
                     "failure_patterns": failure_patterns,
                     "fail_on_common": fail_on_common,
+                    "secrets": secrets,
                 })
 
             pipeline_data = []
@@ -706,7 +740,7 @@ class ScriptDB:
             # trigger_mode; v5 added env_vars / work_dir; v6 added the per-step
             # failure policy. Every one of them is defaulted on read, so older
             # files still import unchanged.
-            "version": 8,
+            "version": 9,
             "exported_at": datetime.now().isoformat(timespec="seconds"),
             "groups": [{"name": g[0], "sort_order": g[1], "base_dir": g[2]} for g in groups],
             "scripts": script_data,
@@ -730,8 +764,10 @@ class ScriptDB:
         for p in pipelines:
             imported_group_names.add(p.get("group_name") or "")
 
+        old_secret_keys: dict[tuple[str, str, str], dict[str, str]] = {}
         with self._connect() as conn:
             if replace:
+                old_secret_keys = _kept_secret_keys(conn, scripts)
                 # Only clear data belonging to the imported groups, leave others untouched
                 for gname in imported_group_names:
                     pipe_ids = [r[0] for r in conn.execute(
@@ -817,6 +853,13 @@ class ScriptDB:
                         "INSERT INTO failure_rules (script_id, pattern, sort_order) "
                         "VALUES (?, ?, ?)",
                         (new_sid, pattern, i),
+                    )
+                old_keys = old_secret_keys.get(_identity(s), {})
+                for name in _usable_secret_names(s.get("secrets")):
+                    conn.execute(
+                        "INSERT INTO script_secrets (script_id, name, secret_key) "
+                        "VALUES (?, ?, ?)",
+                        (new_sid, name, old_keys.get(name.upper()) or uuid4().hex),
                     )
                 added += 1
 
@@ -1501,6 +1544,18 @@ class ScriptDB:
             conn.execute("INSERT OR REPLACE INTO script_secrets (script_id, name, secret_key) "
                          "VALUES (?, ?, ?)", (script_id, name, key))
             conn.commit()
+
+    def remove_script_secret(self, script_id: int, name: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM script_secrets WHERE script_id=? AND name=?",
+                         (script_id, name))
+            conn.commit()
+
+    def secret_references(self) -> list[tuple[int, str, str, str]]:
+        with self._connect() as conn:
+            return conn.execute(
+                "SELECT s.id, s.name, x.name, x.secret_key FROM script_secrets x "
+                "JOIN scripts s ON s.id = x.script_id ORDER BY s.id, x.name").fetchall()
 
     def create_pipeline(self, name: str, group_name: str) -> int:
         with self._connect() as conn:

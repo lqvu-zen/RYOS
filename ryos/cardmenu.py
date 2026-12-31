@@ -222,6 +222,18 @@ def steps_note(pipelines, whose: str = "Its") -> str:
     return f"\n\n{whose} steps in {noun} {shown} will be removed too."
 
 
+def secrets_offer(names, count: int) -> str:
+    if count == 1:
+        return f"Also delete the secret {next(iter(names))}, which nothing else uses"
+    return f"Also delete the {count} secrets nothing else uses: {first_names(names)}"
+
+
+def first_names(names) -> str:
+    unique = sorted(set(names))
+    shown = ", ".join(unique[:3])
+    return f"{shown} and {len(unique) - 3} more" if len(unique) > 3 else shown
+
+
 def delete_prompt(kind: str, name: str, used_in=()) -> tuple[str, str]:
     """(title, question) for deleting one card. ``used_in``: the pipelines
     with a step running this script (`ScriptDB.pipelines_using`)."""

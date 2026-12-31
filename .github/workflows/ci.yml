@@ -106,10 +106,10 @@ jobs:
         with:
           python-version: "3.14"
 
-      # Static type-check of the UI-free core modules; scope lives in
-      # pyproject's [tool.mypy] (UI and Windows-only startup.py are excluded).
+      # Static type-check; scope lives in pyproject's [tool.mypy] (the UI-free
+      # core and the typed qtui modules; Windows-only startup.py is excluded).
       - name: Type-check core (mypy)
-        run: uvx mypy@2.5.0
+        run: uvx --with "PySide6>=6.7,<7" mypy@2.5.0
 
   devflow:
     name: devflow (version bump, new comments, AI attribution, knowledge docs)

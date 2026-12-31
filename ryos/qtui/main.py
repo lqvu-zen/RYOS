@@ -128,19 +128,21 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
     db.runs_dir = RUNS_DIR
     prune_run_history(db, settings)
 
+    secrets = credentials.real(DATA_DIR)
     win = MainWindow(palette, settings=settings, save_settings=_save_settings,
                      notifier=_show_notification,
                      fetch_release=updates.fetch_release,
                      download_update=updates.download,
                      startup=RegistryStartup(),
                      configure_logging=setup_logging,
-                     updater=selfupdate.real())
+                     updater=selfupdate.real(),
+                     secrets=secrets)
     win._set_customs(customs)
     win.setWindowTitle(TITLE)
     win.setMinimumSize(MainWindow.MIN_WIDTH, MIN_HEIGHT)
     win.on_quit = app.quit
 
-    bridge = JobBridge(db, settings, secrets=credentials.real(DATA_DIR))
+    bridge = JobBridge(db, settings, secrets=secrets)
     win.attach_jobs(bridge)
     win.attach_live_runs(LIVE_DIR)
     bridge.start()
