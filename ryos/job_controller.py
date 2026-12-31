@@ -18,7 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import basefolder, pipelineparams, stepvalues
+from . import basefolder, credentials, pipelineparams, stepvalues
 from .db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,
                  SOURCE_MANUAL, SOURCE_PIPELINE, TRIGGER_WITH,
                  WHEN_ON_FAILURE, WHEN_ON_SUCCESS)
@@ -160,7 +160,9 @@ class JobController:
         # perf_counter, not monotonic: on Windows monotonic ticks every
         # 15.6 ms, too coarse for pump()'s budget.
         clock: Callable[[], float] = time.perf_counter,
+        secrets: credentials.Store = credentials.NoStore(),
     ) -> None:
+        self._secrets = secrets
         self._clock = clock
         self._registry = registry
         self._queue = output_queue
@@ -194,6 +196,13 @@ class JobController:
     def _notes_for(self, trigger: str) -> bool:
         return self._base_notes and basefolder.notes_for(trigger)
 
+    def _secrets_of(self, script_id: int) -> tuple[dict[str, str], str | None]:
+        """The script's secrets, or why it cannot start. A stand-in database
+        that knows no secrets (tests) has none."""
+        if not hasattr(self._db, "script_secrets"):
+            return {}, None
+        return credentials.resolve(self._db, self._secrets, script_id)
+
     def plan_script(self, script_id: int, path: str, params: str,
                     interpreter: str, *, max_jobs: int,
                     active_group: str | None,
@@ -202,7 +211,7 @@ class JobController:
 
         Every refusal the UI can show for an ad-hoc run is decided here, in
         the order a user would expect: the cap first (cheapest, and the most
-        common), then the file, then the parameters.
+        common), then the file, then the parameters, then the secrets.
         """
         if self.at_capacity(max_jobs):
             return LaunchPlan(refusal=_too_many_jobs(max_jobs))
@@ -215,11 +224,15 @@ class JobController:
         except ValueError as e:
             return LaunchPlan(refusal=Refusal(
                 "Parameter Error", f"Could not parse parameters:\n{e}"))
+        secrets, problem = self._secrets_of(script_id)
+        if problem is not None:
+            return LaunchPlan(refusal=Refusal(credentials.REFUSED_TITLE, problem))
         rec = self._db.get(script_id)
         group = (rec[5] or "") if rec else (active_group or "")
         spec = build_run_spec(cmd,
                               work_dir=(rec[8] if rec else "") or "",
-                              env_vars=rec[7] if rec else None)
+                              env_vars=rec[7] if rec else None,
+                              secrets=secrets)
         note = ""
         if self._notes_for(trigger):
             base = self._db.get_group_base_dir(group)
@@ -392,6 +405,8 @@ class JobController:
         if parsed is None:
             return None
         name, value, problem = parsed
+        if problem is None and job.masker.active and credentials.MASK in value:
+            problem = "it holds a secret. Give the later script that secret instead."
         if problem is not None:
             start = "" if text.endswith("\n") else "\n"
             return f"{start}  ↳ value not passed on: {problem}\n"
@@ -531,8 +546,14 @@ class JobController:
             self._queue.put(("stderr", job.job_id, f"[ERROR] Parameter error: {e}\n", token))
             self._queue.put(("done", job.job_id, sid, "error", "", token))
             return
+        secrets, problem = self._secrets_of(sid)
+        if problem is not None:
+            self._queue.put(("stderr", job.job_id, f"[ERROR] {problem}\n", token))
+            self._queue.put(("done", job.job_id, sid, "error", "", token))
+            return
         spec = build_run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars,
-                              values=job.group_values, blank=job.group_blanks)
+                              values=job.group_values, blank=job.group_blanks,
+                              secrets=secrets)
         self._launch(job, spec, name, sid, token)
 
     def _skip_unrunnable_head(self, job: Job) -> None:

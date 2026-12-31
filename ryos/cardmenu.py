@@ -333,6 +333,8 @@ def _copy_script(db, script_id: int, group: str) -> int | None:
     if presets:
         db.replace_param_presets(new_id, presets)
     db.set_failure_rules(new_id, *db.failure_rules(script_id))
+    for secret, key in db.script_secrets(script_id).items():
+        db.set_script_secret(new_id, secret, key)
     source = next((r for r in db.list_all() if r[0] == script_id), None)
     if source is not None:
         if source[10]:
@@ -349,7 +351,8 @@ def _how_it_runs(db, rec, group: str) -> tuple:
     path, work_dir = repointed_paths(db, rec, group)
     patterns, use_common = db.failure_rules(script_id)
     return (path, params or "", interp or "", int(temp_param or 0), env_vars or "",
-            work_dir, bool(db.is_detached(script_id)), tuple(patterns), use_common)
+            work_dir, bool(db.is_detached(script_id)), tuple(patterns), use_common,
+            tuple(db.script_secrets(script_id).items()))
 
 
 def _same_script_in(db, script_id: int, group: str) -> int | None:

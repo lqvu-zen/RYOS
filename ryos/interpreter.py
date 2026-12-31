@@ -4,7 +4,7 @@ import os
 import shlex
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .logger import get_logger
@@ -139,11 +139,13 @@ class RunSpec:
     ``env is None`` means "inherit the parent environment unchanged" — which is
     what ``Popen(env=None)`` already does, so a script with no overrides
     produces exactly the call this app made before per-script environments
-    existed.
+    existed. Neither ``env`` nor ``secrets`` (the values the output is masked
+    of) shows in the repr.
     """
     cmd: list[str]
     cwd: str
-    env: dict | None = None
+    env: dict | None = field(default=None, repr=False)
+    secrets: tuple[str, ...] = field(default=(), repr=False)
 
 
 def parse_env_vars(raw) -> dict[str, str]:
@@ -179,7 +181,7 @@ def parse_env_vars(raw) -> dict[str, str]:
 
 def build_run_spec(cmd: list[str], work_dir: str = "", env_vars=None,
                    base_env=None, values: dict[str, str] | None = None,
-                   blank=()) -> RunSpec:
+                   blank=(), secrets: dict[str, str] | None = None) -> RunSpec:
     """Compose a RunSpec from a command and a script's stored overrides.
 
     The environment is the parent's with the script's pairs laid over the top,
@@ -189,12 +191,13 @@ def build_run_spec(cmd: list[str], work_dir: str = "", env_vars=None,
     ``values`` are the run's pipeline parameters and what earlier steps passed
     on. They win over both, whatever case the other name is written in: Windows
     reads the two as one variable. Each name in ``blank`` is set to "" in place
-    of an inherited variable, unless the script's own pairs have it.
+    of an inherited variable, unless the script's own pairs have it. The
+    script's ``secrets`` win over everything, in any case too.
     """
     cwd = work_dir.strip() if isinstance(work_dir, str) else ""
     overlay = parse_env_vars(env_vars)
     env = ({**(os.environ if base_env is None else base_env), **overlay}
-           if overlay or values or blank else None)
+           if overlay or values or blank or secrets else None)
     if env is not None and blank:
         own = {name.upper() for name in overlay}
         unset = {name.upper() for name in blank}
@@ -204,7 +207,12 @@ def build_run_spec(cmd: list[str], work_dir: str = "", env_vars=None,
         taken = {name.upper() for name in values}
         env = {k: v for k, v in env.items() if k.upper() not in taken}
         env.update(values)
-    return RunSpec(cmd=cmd, cwd=cwd or working_dir_for(cmd), env=env)
+    if env is not None and secrets:
+        taken = {name.upper() for name in secrets}
+        env = {k: v for k, v in env.items() if k.upper() not in taken}
+        env.update(secrets)
+    return RunSpec(cmd=cmd, cwd=cwd or working_dir_for(cmd), env=env,
+                   secrets=tuple((secrets or {}).values()))
 
 
 def parse_env_text(text: str) -> dict[str, str]:

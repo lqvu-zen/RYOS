@@ -215,6 +215,7 @@ def _forget_scripts(conn, where: str, args=()) -> None:
     conn.execute(f"DELETE FROM schedules WHERE kind='script' AND script_id IN ({ids})",
                  args)
     conn.execute(f"DELETE FROM failure_rules WHERE script_id IN ({ids})", args)
+    conn.execute(f"DELETE FROM script_secrets WHERE script_id IN ({ids})", args)
 
 
 def _migrate_drop_orphans(conn):
@@ -301,12 +302,21 @@ def _copy_pipeline_params(conn, src: int, dst: int) -> None:
                  "WHERE pipeline_id=? ORDER BY sort_order ASC, id ASC", (dst, src))
 
 
+def _migrate_script_secrets(conn):
+    """Which secrets a script refers to, by variable name. ``secret_key`` is an
+    opaque key; the value is never in the database (see `credentials`)."""
+    conn.execute("CREATE TABLE IF NOT EXISTS script_secrets ("
+                 "script_id INTEGER NOT NULL, name TEXT NOT NULL COLLATE NOCASE, "
+                 "secret_key TEXT NOT NULL, PRIMARY KEY (script_id, name))")
+
+
 _MIGRATIONS: dict = {2: _migrate_step_trigger_mode, 3: _migrate_label_color,
                      4: _migrate_script_env, 5: _migrate_run_history,
                      6: _migrate_schedules, 7: _migrate_step_failure_policy,
                      8: _migrate_drop_orphans, 9: _migrate_agent_exposed,
                      10: _migrate_meta, 11: _migrate_failure_patterns,
-                     12: _migrate_run_output, 13: _migrate_pipeline_params}
+                     12: _migrate_run_output, 13: _migrate_pipeline_params,
+                     14: _migrate_script_secrets}
 
 SCHEMA_VERSION = max((_BASELINE_VERSION, *_MIGRATIONS))
 
@@ -732,6 +742,8 @@ class ScriptDB:
                         conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pid,))
                     conn.execute("DELETE FROM pipelines WHERE COALESCE(group_name,'')=?", (gname,))
                     conn.execute("DELETE FROM failure_rules WHERE script_id IN (SELECT id "
+                                 "FROM scripts WHERE COALESCE(group_name,'')=?)", (gname,))
+                    conn.execute("DELETE FROM script_secrets WHERE script_id IN (SELECT id "
                                  "FROM scripts WHERE COALESCE(group_name,'')=?)", (gname,))
                     conn.execute("DELETE FROM scripts   WHERE COALESCE(group_name,'')=?", (gname,))
                     if gname:
@@ -1333,6 +1345,11 @@ class ScriptDB:
                     "ORDER BY sort_order ASC, id ASC",
                     (new_id, old_id),
                 )
+                conn.execute(
+                    "INSERT INTO script_secrets (script_id, name, secret_key) "
+                    "SELECT ?, name, secret_key FROM script_secrets WHERE script_id=?",
+                    (new_id, old_id),
+                )
                 presets = conn.execute(
                     "SELECT label, params, sort_order FROM script_param_presets "
                     "WHERE script_id=? ORDER BY sort_order ASC, id ASC",
@@ -1469,6 +1486,20 @@ class ScriptDB:
                              "VALUES (?, ?, ?)", (script_id, pattern, i))
             conn.execute("UPDATE scripts SET fail_on_common=? WHERE id=?",
                          (1 if use_common else 0, script_id))
+            conn.commit()
+
+    def script_secrets(self, script_id: int) -> dict[str, str]:
+        """The secrets a script refers to: variable name -> key in the store."""
+        with self._connect() as conn:
+            return dict(conn.execute(
+                "SELECT name, secret_key FROM script_secrets WHERE script_id=? "
+                "ORDER BY name", (script_id,)).fetchall())
+
+    def set_script_secret(self, script_id: int, name: str, key: str) -> None:
+        """Point ``name``, in whatever case it was written, at ``key``."""
+        with self._connect() as conn:
+            conn.execute("INSERT OR REPLACE INTO script_secrets (script_id, name, secret_key) "
+                         "VALUES (?, ?, ?)", (script_id, name, key))
             conn.commit()
 
     def create_pipeline(self, name: str, group_name: str) -> int:

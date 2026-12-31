@@ -20,6 +20,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import schedule_runner
+from ..credentials import NoStore, Store
 from ..db import SOURCE_MANUAL, ScriptDB
 from ..jobhost import PUMP_BUDGET, PUMP_MS, JobHost
 from ..logger import get_logger
@@ -46,7 +47,7 @@ class JobBridge(QObject):
     renamed = Signal(object)
 
     def __init__(self, db: ScriptDB, settings: dict | None = None,
-                 parent: QObject | None = None):
+                 parent: QObject | None = None, *, secrets: Store = NoStore()):
         super().__init__(parent)
         self._host = JobHost(
             db, settings,
@@ -60,6 +61,7 @@ class JobBridge(QObject):
             on_renamed=self.renamed.emit,
             on_step=self.step_state.emit,
             base_notes=True,
+            secrets=secrets,
         )
         self.db = db
         self.registry = self._host.registry

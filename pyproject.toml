@@ -65,6 +65,7 @@ ignore_missing_imports = true
 files = [
     "ryos/db.py",
     "ryos/interpreter.py",
+    "ryos/credentials.py",
     "ryos/settings.py",
     "ryos/quickrun.py",
     "ryos/quickrun_index.py",

@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from .credentials import NoStore, Store
 from .db import SOURCE_CLI, ScriptDB
 from .jobhost import PUMP_MS, JobHost
 from .jobs import RUNNING, Job, own_runs
@@ -154,7 +155,8 @@ class HeadlessRunner:
                  on_output: Callable[[Run, str, str | None], None] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.monotonic,
-                 live_dir: Path | None = None) -> None:
+                 live_dir: Path | None = None,
+                 secrets: Store = NoStore()) -> None:
         self.db = db
         self._trigger = trigger
         self._on_output_cb = on_output
@@ -168,7 +170,8 @@ class HeadlessRunner:
         self._records: dict[str, LiveRecord] = {}
         self.host = JobHost(db, settings, call_later=self._call_later,
                             on_output=self._output, on_started=self._started,
-                            on_finished=self._finished, on_renamed=self._renamed)
+                            on_finished=self._finished, on_renamed=self._renamed,
+                            secrets=secrets)
 
     # -- the pump ------------------------------------------------------------
     def _call_later(self, seconds: float, fn: Callable[[], object]) -> None:

@@ -87,9 +87,9 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
     from ..db import ScriptDB
     from ..history import prune_run_history
     from ..logger import setup_logging
-    from .. import selfupdate, updates
+    from .. import credentials, selfupdate, updates
     from ..notifications import _show_notification
-    from ..settings import _BASE, LIVE_DIR, RUNS_DIR, _save_settings
+    from ..settings import _BASE, DATA_DIR, LIVE_DIR, RUNS_DIR, _save_settings
     from ..themes import (load_user_themes, migrate_legacy_custom_themes,
                           palette_for, resolve_user_themes_dir)
     from .jobs import JobBridge
@@ -140,7 +140,7 @@ def build(*, settings: dict, launched_at_startup: bool = False, instance_lock=No
     win.setMinimumSize(MainWindow.MIN_WIDTH, MIN_HEIGHT)
     win.on_quit = app.quit
 
-    bridge = JobBridge(db, settings)
+    bridge = JobBridge(db, settings, secrets=credentials.real(DATA_DIR))
     win.attach_jobs(bridge)
     win.attach_live_runs(LIVE_DIR)
     bridge.start()

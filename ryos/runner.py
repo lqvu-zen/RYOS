@@ -103,6 +103,9 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
     ``fail_on`` holds the script's compiled failure patterns (None: judged by
     exit code alone). Each line is checked before it is posted or logged.
 
+    The spec's secrets are given to ``job.masker`` before the process starts,
+    and every line is masked before anything else sees it.
+
     Sets job.current_process (and job.processes[step_token]) so the UI can
     terminate it. Never raises: launch failures are reported on the queue as
     a "done"/"error" item.
@@ -118,6 +121,8 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
             item = item + (step_token,)
         output_queue.put(item)
 
+    mask = job.masker.mask
+    job.masker.add(spec.secrets)
     try:
         proc = subprocess.Popen(
             cmd,
@@ -141,17 +146,19 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
         if job.stopped:
             terminate_tree(proc)
     except FileNotFoundError as e:
-        _log.error("Interpreter/file not found for %s: %s", name, e)
-        _put(("stderr", job.job_id, f"[ERROR] {e}\n"))
+        reason = mask(str(e))
+        _log.error("Interpreter/file not found for %s: %s", name, reason)
+        _put(("stderr", job.job_id, f"[ERROR] {reason}\n"))
         _put(("done", job.job_id, script_id, "error", f"❌ Interpreter/file not found: {name}\n"))
         return
     except Exception as e:
-        _log.error("Failed to launch %s: %s", name, e)
-        _put(("stderr", job.job_id, f"[ERROR] {e}\n"))
+        reason = mask(str(e))
+        _log.error("Failed to launch %s: %s", name, reason)
+        _put(("stderr", job.job_id, f"[ERROR] {reason}\n"))
         _put(("done", job.job_id, script_id, "error", f"❌ Error: {name}\n"))
         return
 
-    stream = _Stream(Watch(fail_on) if fail_on else None)
+    stream = _Stream(mask, Watch(fail_on) if fail_on else None)
     reader = threading.Thread(
         target=_forward_output, args=(proc, stream, _put, job.job_id, name, log_output),
         daemon=True)
@@ -165,6 +172,7 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
     with stream.lock:
         stream.cut = True
         if stream.partial:
+            stream.partial = mask(stream.partial)
             kind = "stdout"
             if stream.watch is not None:
                 kind = stream.watch.feed(stream.partial) or "stdout"
@@ -192,7 +200,8 @@ def run_subprocess(output_queue, job, spec, name, script_id, log_output=False, s
 class _Stream:
     """What run_subprocess and its reader thread share about one step's output."""
 
-    def __init__(self, watch=None):
+    def __init__(self, mask, watch=None):
+        self.mask = mask
         self.lock = threading.Lock()
         self.cut = False     # the done item is posted: forward nothing more
         self.partial = ""    # text after the last newline, not yet posted
@@ -219,7 +228,7 @@ def _forward_output(proc, stream, put, job_id, name, log_output) -> None:
             if stream.cut:
                 return
             *lines, stream.partial = (stream.partial + text).split("\n")
-            for line in lines:
+            for line in map(stream.mask, lines):
                 kind = "stdout"
                 if stream.watch is not None:
                     kind = stream.watch.feed(line) or "stdout"

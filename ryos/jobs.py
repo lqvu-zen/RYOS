@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from .credentials import Masker
+
 
 class Job:
     """One running job (script or pipeline)."""
@@ -27,6 +29,7 @@ class Job:
         self.unset_names: dict[str, str] = {}
         self.group_values: dict[str, str] = {}
         self.group_blanks: tuple = ()
+        self.masker = Masker()
         self.kind = kind
         # What started this run, recorded in the history row. "manual" until
         # something other than a click can start a job.

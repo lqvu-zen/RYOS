@@ -20,6 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from ryos import credentials  # noqa: E402
 from ryos.db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,  # noqa: E402
                      SOURCE_AGENT,
                      SOURCE_CLI, SOURCE_SCHEDULE, TRIGGER_WITH, ScriptDB)
@@ -559,6 +560,69 @@ class TestLiveRecord(_Base):
         sid = self.script("quick", "print('x')\n")
         self.runner.wait(self.runner.start_script(self.target(SCRIPT, sid)), 30)
         self.assertFalse((self.tmp / "live").exists())
+
+
+class MemoryStore:
+    """A secret store in a dict: no test reaches Credential Manager with it."""
+
+    def __init__(self):
+        self.held = {}
+
+    def read(self, key):
+        return self.held.get(key)
+
+    def write(self, key, value, label):
+        self.held[key] = value
+
+    def delete(self, key):
+        return self.held.pop(key, None) is not None
+
+    def keys(self):
+        return list(self.held)
+
+
+class TestSecrets(_Base):
+    VALUE = "hunter2-long-value"
+
+    def setUp(self):
+        super().setUp()
+        self.store = MemoryStore()
+        self.runner = HeadlessRunner(self.db, {"launcher_release_seconds": 0},
+                                     secrets=self.store)
+        self.addCleanup(self.runner.stop_all)
+
+    def run_steps(self, *script_ids):
+        pid = self.db.create_pipeline("ship", "A")
+        for sid in script_ids:
+            self.db.add_pipeline_step(pid, sid)
+        return self.runner.wait(self.runner.start_pipeline(self.target(PIPELINE, pid)), 30)
+
+    def test_a_later_step_printing_the_value_is_masked(self):
+        side = self.tmp / "side.txt"
+        one = self.script("one", "import os, pathlib\n"
+                          f"pathlib.Path({str(side)!r}).write_text(os.environ['TOKEN'])\n")
+        two = self.script("two", "import os, pathlib\n"
+                          f"print('two has', pathlib.Path({str(side)!r}).read_text(),"
+                          " os.environ.get('TOKEN'))\n")
+        credentials.set_secret(self.db, self.store, one, "TOKEN", self.VALUE)
+        run = self.run_steps(one, two)
+        self.assertEqual(run.status, "ok")
+        self.assertEqual(side.read_text(), "hunter2-long-value")
+        self.assertIn("two has *** None", run.lines)
+        self.assertNotIn("hunter2-long-value", "\n".join(run.lines))
+
+    def test_a_secret_is_not_passed_on(self):
+        one = self.script("one", "import os\nprint('::ryos set OUT=' + os.environ['TOKEN'])\n"
+                                 "print('::ryos set PLAIN=yes')\n")
+        two = self.script("two", "import os\nprint('got', repr(os.environ['OUT']),"
+                                 " os.environ['PLAIN'])\n")
+        credentials.set_secret(self.db, self.store, one, "TOKEN", self.VALUE)
+        run = self.run_steps(one, two)
+        self.assertEqual(run.status, "ok")
+        self.assertIn("::ryos set OUT=***", run.lines)
+        self.assertIn("  \u21b3 value not passed on: it holds a secret. Give the later "
+                      "script that secret instead.", run.lines)
+        self.assertIn("got '' yes", run.lines)
 
 
 class TestKeptOutput(_Base):

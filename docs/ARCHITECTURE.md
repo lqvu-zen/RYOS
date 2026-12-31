@@ -96,6 +96,7 @@ without a display, and that is still where new logic belongs.
 | `ryos/themeform.py` | Theme-editor rules: the colour labels, which colour an advanced row shows when nothing is overridden, and the naming check (case-insensitive, since two themes differing only in case collide on disk on Windows). | yes |
 | `ryos/pipelineparams.py` | A pipeline's named parameters: the editor's `NAME=default` box read and written, which names are allowed, `resolve` (defaults with a run's values over them; an unknown name is refused), the CLI's `--param`, what an import keeps, and when the window asks. | yes |
 | `ryos/pipelinesteps.py` | How a pipeline step reads in the editor (row label, policy marks) and what reordering does; reads step rows defensively by length. | yes |
+| `ryos/credentials.py` | Secrets: `WindowsStore` keeps values in Windows Credential Manager under a name for the data folder (`NoStore`, the default everywhere, has none; `real` is passed only by `qtui/main.py` and the CLI opening the real database), `resolve` reads a script's values as a run starts or says what is wrong, and `Masker` replaces them in a run's output. | yes (`TestSecretStore`, `TestMasker`) |
 | `ryos/stepvalues.py` | Values one step passes to later ones: the `::ryos set NAME=value` line read and refused, and what a script's file sets and uses, for the editor's marks and for the names that are empty when unset. | yes |
 | `ryos/outputpanel.py` | Where a line of output goes (its job's tab, the "all" mirror, or nowhere), when the buffer is trimmed, and the panel's wording. | yes |
 | `ryos/configio.py` | What Export, Import and Delete All ask and report, including a Delete All prompt counted from the database. | yes |
@@ -232,7 +233,7 @@ hangs in Running forever.
 
 | File / dir | Contents |
 | --- | --- |
-| `scripts.db` | SQLite: scripts, groups, pipelines, pipeline steps, pipeline parameters (`pipeline_params`), param presets, run history (`runs`), schedules. |
+| `scripts.db` | SQLite: scripts, groups, pipelines, pipeline steps, pipeline parameters (`pipeline_params`), which secrets a script refers to (`script_secrets`: a name and an opaque key, never a value), param presets, run history (`runs`), schedules. |
 | `settings.json` | All app settings (tolerant load — corrupt/missing falls back to defaults). |
 | `logs/ryos.log` | Rotating log (1 MiB × 3 backups). |
 | `logs/ryos-cli.log` | The same, written by the command line. |
@@ -263,7 +264,7 @@ without Qt installed.
   v1 schema and is **frozen** — it is not where new schema goes. Numbered
   entries in `_MIGRATIONS` run once each, gated by SQLite's `PRAGMA
   user_version`, and each re-checks `PRAGMA table_info` so it is safe to run
-  twice. The schema is at v13; `SCHEMA_VERSION` is derived from the migration
+  twice. The schema is at v14; `SCHEMA_VERSION` is derived from the migration
   keys rather than written down separately.
 - **Widening an accessor row is a breaking change**: `db.get()` and
   `list_pipeline_steps()` are unpacked positionally in the UI, and appending a

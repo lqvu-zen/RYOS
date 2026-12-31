@@ -1040,6 +1040,43 @@ def step_options_and_theme(s: Session, settings_path: Path) -> None:
     ok("options and theme: both saved to settings.json; the window re-themes at once")
 
 
+def step_secret(s: Session) -> None:
+    """The window gives a script its secret through the real Credential
+    Manager, under this throwaway folder's own names (SE-01, SE-02)."""
+    if sys.platform != "win32":
+        ok("secret: skipped, Credential Manager is Windows'")
+        return
+    from ryos import credentials
+    value = "session-secret-value"
+    side = s.work / "secret-seen.txt"
+    path = s.work / "project" / "secret.py"
+    path.write_text("import os, pathlib\n"
+                    "v = os.environ['SESSION_TOKEN']\n"
+                    f"pathlib.Path({str(side)!r}).write_text(v)\n"
+                    "print('the token is', v)\n", encoding="utf-8")
+    store = credentials.real(Path(s.db.db_path).parent)
+    sid = s.db.add("Secretive", str(path), "", "", "Project")
+    try:
+        credentials.set_secret(s.db, store, sid, "SESSION_TOKEN", value)
+        s.win.reload()
+        s.win.show_group("Project")
+        s.card("Project", "Secretive").run_button.click()
+        s.wait_for(lambda: "exit code" in s.output("Secretive"), "the secret's run")
+        s.idle("Secretive")
+        text = s.output("Secretive")
+        if not side.exists() or side.read_text(encoding="utf-8") != value:
+            problem("the secret did not reach the script")
+        if "the token is ***" not in text or value in text:
+            problem(f"the output tab does not mask the secret: {text!r}")
+    finally:
+        for key in store.keys():
+            store.delete(key)
+        s.db.delete(sid)
+        s.win.reload()
+        s.pump(0.2)
+    ok("secret: the window's run gets it from Credential Manager and shows ***")
+
+
 def step_restart(s: Session, build, settings_loader) -> None:
     win = s.win
     # History older than the retention window goes at start-up (HI-05); a
@@ -1246,6 +1283,7 @@ def main() -> int:
              lambda: step_export_import(s),
              lambda: step_import_replace(s),
              lambda: step_options_and_theme(s, Path(settings_mod._SETTINGS_PATH)),
+             lambda: step_secret(s),
              lambda: step_restart(s, build, load_settings)]
     for step in steps:
         _STEP_START[0] = len(PROBLEMS)

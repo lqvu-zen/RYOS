@@ -12,20 +12,23 @@ import contextlib
 import datetime
 import io
 import json
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from ryos import __version__, cli  # noqa: E402
+from ryos import __version__, cli, credentials  # noqa: E402
 from ryos.db import FAIL_STOP, SOURCE_CLI, ScriptDB  # noqa: E402
+from ryos.logger import setup_logging  # noqa: E402
 
 
 class _Base(unittest.TestCase):
@@ -1328,6 +1331,146 @@ class TestKeptOutput(unittest.TestCase):
         files[0].unlink()
         rows = json.loads(ryos("history", "--json"))
         self.assertEqual([r["output_file"] for r in rows], [None, None])
+
+
+class MemoryStore:
+    """A secret store in a dict: no test reaches Credential Manager with it."""
+
+    def __init__(self):
+        self.held = {}
+
+    def read(self, key):
+        return self.held.get(key)
+
+    def write(self, key, value, label):
+        self.held[key] = value
+
+    def delete(self, key):
+        return self.held.pop(key, None) is not None
+
+    def keys(self):
+        return list(self.held)
+
+
+class TestSecrets(unittest.TestCase):
+    VALUE = "hunter2-long-value"
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.data = self.tmp / "data"
+        self.data.mkdir()
+        self.db = ScriptDB(self.data / "scripts.db", self.data / "runs")
+        self.db.create_group("A")
+        self.side = self.tmp / "side.txt"
+        self.store = MemoryStore()
+
+    def script(self):
+        path = self.tmp / "deploy.py"
+        path.write_text(
+            "import os, pathlib, sys\n"
+            "v = os.environ['TOKEN']\n"
+            f"pathlib.Path({str(self.side)!r}).write_text(v)\n"
+            "print('::ryos set OUT=' + v)\n"
+            "print('FAILED with', v)\n"
+            "sys.stdout.write('last ' + v)\n", encoding="utf-8")
+        sid = self.db.add("deploy", str(path), "--go", sys.executable, "A")
+        self.db.set_failure_rules(sid, [], True)
+        return sid
+
+    def log_everything(self):
+        root = logging.getLogger("ryos")
+        saved = (list(root.handlers), root.level, root.propagate)
+
+        def restore():
+            for handler in root.handlers:
+                if handler not in saved[0]:
+                    handler.close()
+            root.handlers[:] = saved[0]
+            root.setLevel(saved[1])
+            root.propagate = saved[2]
+        self.addCleanup(restore)
+        self.log = self.data / "ryos-cli.log"
+        setup_logging(True, "DEBUG", path=self.log)
+
+    def ryos(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = cli.main(list(argv), db=self.db, settings={"log_runs_output": True},
+                        out=out, err=err, notify_window=lambda: None, secrets=self.store)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_value_is_in_nothing_a_run_leaves(self):
+        self.log_everything()
+        sid = self.script()
+        credentials.set_secret(self.db, self.store, sid, "TOKEN", self.VALUE)
+        pid = self.db.create_pipeline("ship", "A")
+        self.db.add_pipeline_step(pid, sid)
+        said = []
+        for argv in (("run", "deploy"), ("run", "deploy", "--json"), ("pipeline", "ship"),
+                     ("pipeline", "ship", "--json"), ("history", "--json"), ("list", "--json")):
+            with self.subTest(argv=argv):
+                self.side.unlink(missing_ok=True)
+                code, out, err = self.ryos(*argv)
+                said.append(out + err)
+                if argv[0] in ("run", "pipeline"):
+                    self.assertEqual(code, cli.EXIT_FAILED)
+                    self.assertEqual(self.side.read_text(), "hunter2-long-value")
+                    self.assertIn("FAILED with ***", out)
+                    self.assertIn("last ***", out)
+        for handler in logging.getLogger("ryos").handlers:
+            handler.flush()
+        self.assertIn("[deploy] FAILED with ***", self.log.read_text(encoding="utf-8"))
+        saved = [p.read_text(encoding="utf-8") for p in (self.data / "runs").iterdir()]
+        self.assertEqual(len(saved), 4)
+        for text in saved:
+            self.assertIn("FAILED with ***", text)
+        ids = [row[0] for row in self.db.list_runs()]
+        self.assertIn("FAILED with ***",
+                      [d["line"] for d in self.db.run_failures(ids).values()])
+
+        self.assertNotIn("hunter2-long-value", "".join(said))
+        files = [p for p in self.data.rglob("*") if p.is_file()]
+        self.assertGreaterEqual(len(files), 6)
+        for path in files:
+            with self.subTest(file=path.name):
+                self.assertNotIn(b"hunter2-long-value", path.read_bytes())
+
+    def test_a_missing_secret_is_refused(self):
+        sid = self.script()
+        credentials.set_secret(self.db, self.store, sid, "TOKEN", self.VALUE)
+        self.store.held.clear()
+        code, out, err = self.ryos("run", "deploy")
+        self.assertEqual((code, out), (cli.EXIT_REFUSED, ""))
+        self.assertIn("Secret Missing: The secret TOKEN is not in Windows Credential "
+                      "Manager. Set it again.", err)
+        self.assertFalse(self.side.exists())
+        self.assertEqual(self.db.list_runs(), [])
+
+    def test_a_database_passed_in_gets_no_store(self):
+        sid = self.script()
+        self.db.set_script_secret(sid, "TOKEN", "key")
+        self.store = None
+        with unittest.mock.patch("ryos.credentials.real", side_effect=AssertionError):
+            self.assertEqual(self.ryos("run", "deploy")[0], cli.EXIT_REFUSED)
+
+    @unittest.skipUnless(sys.platform == "win32", "Credential Manager is Windows'")
+    def test_a_real_run_reads_the_real_store_of_its_own_folder(self):
+        folder = self.tmp / "RYOS"
+        folder.mkdir()
+        self.db = ScriptDB(folder / "scripts.db")
+        self.db.create_group("A")
+        store = credentials.real(folder)
+        self.addCleanup(lambda: [store.delete(key) for key in store.keys()])
+        credentials.set_secret(self.db, store, self.script(), "TOKEN", self.VALUE)
+        env = {**os.environ, "APPDATA": str(self.tmp), "LOCALAPPDATA": str(self.tmp / "local"),
+               "RYOS_NO_REGISTRY": "1", "RYOS_NO_TOASTS": "1", "PYTHONIOENCODING": "utf-8"}
+        done = subprocess.run([sys.executable, "-m", "ryos", "run", "deploy"], cwd=ROOT,
+                              env=env, capture_output=True, text=True, encoding="utf-8",
+                              timeout=60)
+        self.assertEqual(done.returncode, cli.EXIT_FAILED, done.stderr)
+        self.assertEqual(self.side.read_text(), "hunter2-long-value")
+        self.assertIn("FAILED with ***", done.stdout)
+        self.assertNotIn("hunter2-long-value", done.stdout + done.stderr)
 
 
 class TestTheRealEntryPoint(unittest.TestCase):

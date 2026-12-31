@@ -47,7 +47,7 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, TextIO
 
-from . import __version__, buildinfo, manage, pipelineparams, stats
+from . import __version__, buildinfo, credentials, manage, pipelineparams, stats
 from . import history as runhistory
 from . import runoutput
 from .db import SOURCE_CLI, NewerDatabaseError, ScriptDB
@@ -283,7 +283,8 @@ def _refuse(message: str, as_json: bool, out: TextIO, err: TextIO) -> int:
 
 
 def _run(args, db: ScriptDB, settings: dict, out: TextIO, err: TextIO,
-         notify_window: Callable[[], object], live_dir: Path | None = None) -> int:
+         notify_window: Callable[[], object], live_dir: Path | None = None,
+         secrets: credentials.Store = credentials.NoStore()) -> int:
     kind = SCRIPT if args.command == "run" else PIPELINE
     def stream(_run: Run, text: str, _tag: str | None) -> None:
         out.write(text)
@@ -291,7 +292,7 @@ def _run(args, db: ScriptDB, settings: dict, out: TextIO, err: TextIO,
 
     runner = HeadlessRunner(db, settings, trigger=SOURCE_CLI,
                             on_output=None if args.json else stream,
-                            live_dir=live_dir)
+                            live_dir=live_dir, secrets=secrets)
     try:
         target = resolve(db, kind, args.ref)
         if kind == SCRIPT:
@@ -708,7 +709,8 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
          swap_effects=None, updater=None,
          fetch_update: Callable[[], object] | None = None,
          download_update: Callable[[object], object] | None = None,
-         live_dir: Path | None = None) -> int:
+         live_dir: Path | None = None,
+         secrets: credentials.Store | None = None) -> int:
     """Run one command. Everything with an effect outside this process is an
     argument, so tests pass throwaway ones; the defaults are the real ones."""
     out = out if out is not None else sys.stdout
@@ -753,7 +755,7 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
                        download_update, updater, settings)
     if settings is None or db is None:
         from .logger import setup_logging
-        from .settings import CLI_LOG_PATH, LIVE_DIR, RUNS_DIR, _load_settings
+        from .settings import CLI_LOG_PATH, DATA_DIR, LIVE_DIR, RUNS_DIR, _load_settings
         settings = _load_settings() if settings is None else settings
         setup_logging(settings.get("logging_enabled", True),
                       settings.get("log_level", "INFO"), CLI_LOG_PATH)
@@ -762,6 +764,7 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
                 db = ScriptDB()
                 db.runs_dir = RUNS_DIR
                 live_dir = LIVE_DIR if live_dir is None else live_dir
+                secrets = credentials.real(DATA_DIR) if secrets is None else secrets
         except NewerDatabaseError as e:
             print(f"ryos: {e}", file=err)
             return EXIT_REFUSED
@@ -793,4 +796,4 @@ def main(argv: list[str], *, db: ScriptDB | None = None, settings: dict | None =
         return EXIT_OK
     return _run(args, db, settings, out, err,
                 notify_window if notify_window is not None else _notify_running_window,
-                live_dir)
+                live_dir, credentials.NoStore() if secrets is None else secrets)

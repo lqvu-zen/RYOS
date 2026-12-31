@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Callable
 
 from . import estimate, failurepatterns, schedule_runner
+from .credentials import NoStore, Store
 from .db import SOURCE_MANUAL, SOURCE_SCHEDULE, ScriptDB
 from .job_controller import JobController
 from .jobs import Job, JobRegistry
@@ -61,7 +62,8 @@ class JobHost:
                  on_finished: Callable[[Job], None] = _ignore,
                  on_renamed: Callable[[Job], None] = _ignore,
                  on_step: Callable[..., None] = _ignore,
-                 base_notes: bool = False) -> None:
+                 base_notes: bool = False,
+                 secrets: Store = NoStore()) -> None:
         self.db = db
         #: Live settings: the window updates this dict in place when the
         #: Options dialog saves, so a new cap applies to the next run.
@@ -78,7 +80,7 @@ class JobHost:
             on_output=self._output, on_status=on_status, on_notify=on_notify,
             on_started=on_started, on_finish=self._finish, on_rename=on_renamed,
             launch=self._launch, on_step=on_step,
-            base_notes=base_notes,
+            base_notes=base_notes, secrets=secrets,
         )
 
     # -- lifecycle ---------------------------------------------------------

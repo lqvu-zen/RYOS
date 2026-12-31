@@ -12171,7 +12171,7 @@ class TestRunOutputStorage(unittest.TestCase):
                 ScriptDB(copy)
                 with closing(sqlite3.connect(copy)) as conn:
                     self.assertEqual(
-                        conn.execute("PRAGMA user_version").fetchone(), (13,))
+                        conn.execute("PRAGMA user_version").fetchone(), (SCHEMA_VERSION,))
                     self.assertEqual(conn.execute(
                         "SELECT COUNT(*) FROM runs WHERE output_key IS NOT NULL").fetchone(),
                         (0,))
@@ -13118,3 +13118,532 @@ time.sleep(120)
                         contrast_ratio(d["running_name_fg"], d[wash]), 3.0)
                 self.assertIn("QPushButton#runningOutput:focus {\n    border: 1px solid "
                               f"{d['running_name_fg']};", stylesheet(pal))
+
+
+from ryos import credentials  # noqa: E402
+
+
+class MemoryStore:
+    """A secret store in a dict: no test reaches Credential Manager with it."""
+
+    def __init__(self):
+        self.held = {}
+
+    def read(self, key):
+        return self.held.get(key)
+
+    def write(self, key, value, label):
+        self.held[key] = value
+
+    def delete(self, key):
+        return self.held.pop(key, None) is not None
+
+    def keys(self):
+        return list(self.held)
+
+
+class TestMasker(unittest.TestCase):
+    def mask(self, line, *values):
+        masker = credentials.Masker("cp1252")
+        masker.add(values)
+        return masker.mask(line)
+
+    def test_a_value_anywhere_in_a_line(self):
+        self.assertEqual(self.mask("a s3cret-token b s3cret-token", "s3cret-token"),
+                         "a *** b ***")
+
+    def test_colour_codes_inside_a_value(self):
+        self.assertEqual(self.mask("\x1b[1ma s3c\x1b[31mret-to\x1b[0mken\x1b[0m z",
+                                   "s3cret-token"), "\x1b[1ma ***\x1b[0m z")
+
+    def test_an_unfinished_code_right_before_a_value(self):
+        self.assertEqual(self.mask("\x1b[hunter2-long-value", "hunter2-long-value"),
+                         "\x1b[***")
+        self.assertEqual(self.mask("\x1b[hunter2-long-value h\x1b[1munter2-long-value\x1b[0m",
+                                   "hunter2-long-value"), "\x1b[*** ***\x1b[0m")
+
+    def test_values_with_only_a_code_between_them_become_one(self):
+        self.assertEqual(self.mask("abcd\x1b[1mwxyz", "abcd", "wxyz"), "***")
+
+    def test_overlapping_and_touching_values_become_one(self):
+        self.assertEqual(self.mask("xabcdefghiy", "abcdef", "defghi"), "x***y")
+        self.assertEqual(self.mask("xababababy", "abab"), "x***y")
+        self.assertEqual(self.mask("xabcdefy", "bcde", "abcdef"), "x***y")
+        self.assertEqual(self.mask("abcdwxyz", "abcd", "wxyz"), "***")
+
+    def test_each_line_of_a_longer_value_but_not_a_very_short_one(self):
+        value = "first line\r\n  end \n  last-line  \n"
+        self.assertEqual([self.mask(line, value) for line in
+                          ("> first line", "the end", "[last-line]")],
+                         ["> ***", "the end", "[***]"])
+
+    def test_utf8_read_in_another_code_page(self):
+        self.assertEqual(self.mask("got p\xc3\xa4ssw\xc3\xb6rd!", "p\xe4ssw\xf6rd"), "got ***!")
+        self.assertEqual(self.mask("got p\xe4ssw\xf6rd!", "p\xe4ssw\xf6rd"), "got ***!")
+
+    def test_utf16_read_in_another_code_page(self):
+        self.assertEqual(self.mask("s\0e\0c\0r\0e\0t\0", "secret"), "***")
+
+    @unittest.skipUnless(sys.platform == "win32", "the OEM code page is Windows'")
+    def test_the_oem_page_read_in_another_code_page(self):
+        seen = "p\xe4ssw\xf6rd".encode("oem", "replace").decode("cp1252", "replace")
+        self.assertEqual(self.mask(f"got {seen}!", "p\xe4ssw\xf6rd"), "got ***!")
+
+    def test_a_form_that_lost_most_of_its_characters_masks_nothing_else(self):
+        self.assertEqual(self.mask("what???ab", "\u65e5\u672c\u8a9eab"), "what???ab")
+
+    def test_a_one_character_value(self):
+        self.assertEqual(self.mask("a=x;", "x"), "a=***;")
+
+    def test_without_values_the_line_is_untouched(self):
+        line = "plain \x1b[1mline"
+        masker = credentials.Masker("cp1252")
+        self.assertIs(masker.mask(line), line)
+        self.assertFalse(masker.active)
+        masker.add([""])
+        self.assertFalse(masker.active)
+
+    def test_an_earlier_value_stays_masked(self):
+        masker = credentials.Masker("cp1252")
+        masker.add(["old-value"])
+        masker.add(["new-value"])
+        self.assertTrue(masker.active)
+        self.assertEqual(masker.mask("old-value, new-value"), "***, ***")
+
+
+class TestSecretsInTheRunner(unittest.TestCase):
+    VALUE = "hunter2-long-value"
+
+    def run_code(self, code, **kwargs):
+        q = _queue.Queue()
+        job = Job(1, "script", 1, None, "t", "job:1", "g")
+        spec = build_run_spec(
+            [sys.executable, "-c", "import os, sys, time; v = os.environ['TOKEN']; " + code],
+            secrets={"TOKEN": self.VALUE})
+        run_subprocess(q, job, spec, "t", 1, **kwargs)
+        return list(q.queue), job
+
+    def test_a_value_written_in_two_halves(self):
+        items, _job = self.run_code(
+            "sys.stdout.write('a ' + v[:7]); sys.stdout.flush(); time.sleep(0.5); "
+            "print(v[7:] + ' b', len(v))")
+        self.assertEqual(items[0], ("stdout", 1, "a *** b 18\n"))
+
+    def test_a_last_line_with_no_newline(self):
+        items, _job = self.run_code("sys.stdout.write('ok\\nkey ' + v)")
+        self.assertEqual(items[:2], [("stdout", 1, "ok\n"), ("stdout", 1, "key ***")])
+
+    def test_a_long_matched_line_is_masked_before_it_is_cut(self):
+        for end in ("\\n", ""):
+            with self.subTest(end=end):
+                items, job = self.run_code(
+                    f"sys.stdout.write('FAILED ' + 'x' * 285 + v + 'y' * 50 + '{end}')",
+                    fail_on=failurepatterns.compile_rules([], True))
+                self.assertEqual(job.rule_hits[None].line,
+                                 "FAILED " + "x" * 285 + "***" + "yyyyy" + "\u2026")
+                self.assertNotIn("hunter", repr(items))
+
+    def test_the_log_gets_the_masked_line(self):
+        with self.assertLogs("ryos.runner", level="DEBUG") as logs:
+            self.run_code("sys.stdout.write('one ' + v + '\\ntwo ' + v)", log_output=True)
+        said = [r.getMessage() for r in logs.records]
+        self.assertEqual(said[:2], ["[t] one ***", "[t] two ***"])
+        self.assertNotIn("hunter", repr(said))
+
+    def test_a_launch_error_naming_the_value(self):
+        for error in (FileNotFoundError, PermissionError):
+            with self.subTest(error=error.__name__), \
+                    mock.patch("ryos.runner.subprocess.Popen",
+                               side_effect=error("no " + self.VALUE)), \
+                    self.assertLogs("ryos.runner", level="ERROR") as logs:
+                items, _job = self.run_code("pass")
+                self.assertEqual(items[0], ("stderr", 1, "[ERROR] no ***\n"))
+                self.assertIn("no ***", logs.output[0])
+                self.assertNotIn("hunter", repr(items) + repr(logs.output))
+
+    def test_the_spec_does_not_show_it(self):
+        spec = build_run_spec(["python"], secrets={"TOKEN": self.VALUE})
+        self.assertNotIn("hunter", repr(spec))
+
+
+class _FakeApi:
+    def __init__(self):
+        self.held = {}
+        self.fail = None
+
+    def _check(self, found=True):
+        if self.fail:
+            raise credentials.ApiError(self.fail, "Access is denied.")
+        if not found:
+            raise credentials.ApiError(1168, "Element not found.")
+
+    def read(self, target):
+        self._check(target in self.held)
+        return self.held[target][0]
+
+    def write(self, target, blob, user):
+        self._check()
+        self.held[target] = (blob, user)
+
+    def delete(self, target):
+        self._check(target in self.held)
+        del self.held[target]
+
+    def enumerate(self, pattern):
+        found = [t for t in self.held if t.startswith(pattern[:-1])]
+        self._check(found)
+        return found
+
+
+class TestSecretStore(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.api = _FakeApi()
+
+    def store(self, name="a"):
+        return credentials.WindowsStore(self.tmp / name, self.api)
+
+    def test_the_target_name_is_pinned(self):
+        with mock.patch("ryos.credentials.os.path.realpath", return_value="c:\\data\\ryos"):
+            store = credentials.WindowsStore("x", self.api)
+        store.write("k1", "va\u00e9lue", "TOKEN")
+        self.assertEqual(self.api.held,
+                         {"RYOS/a64a8b5875d12394/k1": (b"va\xc3\xa9lue", "TOKEN")})
+
+    def test_each_data_folder_has_its_own(self):
+        one, two = self.store("a"), self.store("b")
+        one.write("k", "first", "N")
+        self.assertIsNone(two.read("k"))
+        two.write("k", "second", "N")
+        self.assertEqual((one.read("k"), two.read("k")), ("first", "second"))
+        self.assertEqual(len(self.api.held), 2)
+        self.assertTrue(two.delete("k"))
+        self.assertEqual((one.keys(), two.keys()), (["k"], []))
+
+    def test_two_spellings_of_one_folder_share(self):
+        self.store("a").write("k", "value", "N")
+        spellings = [self.tmp / "b" / ".." / "a", str(self.tmp / "a") + os.sep]
+        if sys.platform == "win32":
+            spellings.append(str(self.tmp / "a").upper())
+        for spelling in spellings:
+            with self.subTest(spelling=str(spelling)):
+                self.assertEqual(credentials.WindowsStore(spelling, self.api).read("k"), "value")
+
+    def test_a_value_ryos_would_not_have_stored_is_changed_outside(self):
+        store = self.store()
+        db = _make_db()
+        sid = db.add("S", "/s.py", "", "")
+        db.set_script_secret(sid, "TOKEN", "k")
+        store.write("k", "placeholder", "TOKEN")
+        (target,) = self.api.held
+        for blob in (b"", b"  \n", b"\x1b[31m", b"t\0o\0", b"\xff\xfe",
+                     b"abc\nxyz", b"ab\r\ncd\r\nef", b"abc"):
+            with self.subTest(blob=blob):
+                self.api.held[target] = (blob, "TOKEN")
+                with self.assertRaises(credentials.ChangedOutside):
+                    store.read("k")
+                self.assertEqual(
+                    credentials.resolve(db, store, sid),
+                    ({}, "The secret TOKEN was changed outside RYOS. Set it again."))
+
+    def test_what_is_not_there(self):
+        store = self.store()
+        self.assertIsNone(store.read("k"))
+        self.assertFalse(store.delete("k"))
+        self.assertEqual(store.keys(), [])
+
+    def test_any_other_failure_says_why(self):
+        store = self.store()
+        self.api.fail = 5
+        for call in (lambda: store.read("k"), lambda: store.write("k", "value", "N"),
+                     lambda: store.delete("k"), store.keys):
+            with self.assertRaises(credentials.CredentialError) as caught:
+                call()
+            self.assertEqual(str(caught.exception), "Access is denied.")
+
+    def test_which_values_can_be_secrets(self):
+        for value in ("x" * 2560, "\u00e9" * 1280, "abcd", "ab\nlong enough", "a bc"):
+            with self.subTest(good=value[:10]):
+                self.assertIsNone(credentials.value_problem(value))
+        for value, words in (("x" * 2561, "too long"), ("\u00e9" * 1281, "too long"),
+                             ("", "missing"), ("abcd\0", "cannot be passed on"),
+                             ("abcd\ud800", "cannot be passed on"), ("abc", "too short"),
+                             ("abc\nabc\n", "too short"), ("\x1b[31m", "too short"),
+                             ("\x1b[31mabc\x1b[0m", "too short"), ("  a    ", "too short")):
+            with self.subTest(bad=value[:10]):
+                self.assertIn(words, credentials.value_problem(value))
+
+    def test_no_store_has_nothing_and_takes_nothing(self):
+        store = credentials.NoStore()
+        self.assertIsNone(store.read("k"))
+        self.assertEqual(store.keys(), [])
+        with self.assertRaises(credentials.CredentialError):
+            store.write("k", "value", "N")
+        with self.assertRaises(credentials.CredentialError):
+            store.delete("k")
+
+
+@unittest.skipUnless(sys.platform == "win32", "Credential Manager is Windows'")
+class TestWindowsStoreRoundTrip(unittest.TestCase):
+    """The real Credential Manager, only under a temporary folder's namespace."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = tmp.name
+        self.store = credentials.real(tmp.name)
+        self.addCleanup(self.clear)
+
+    def clear(self):
+        for key in self.store.keys():
+            self.store.delete(key)
+
+    def test_write_read_list_delete(self):
+        self.assertIsNone(self.store.read("one"))
+        self.assertEqual(self.store.keys(), [])
+        self.assertFalse(self.store.delete("one"))
+        self.store.write("one", "p\u00e4ss \u65e5\u672c", "TOKEN")
+        self.store.write("two", "x" * 2560, "BIG")
+        self.assertEqual(self.store.read("one"), "p\u00e4ss \u65e5\u672c")
+        self.assertEqual(self.store.read("two"), "x" * 2560)
+        self.assertEqual(sorted(self.store.keys()), ["one", "two"])
+        self.store.write("one", "replaced", "TOKEN")
+        self.assertEqual(self.store.read("one"), "replaced")
+        self.assertTrue(self.store.delete("one"))
+        self.assertIsNone(self.store.read("one"))
+        self.assertEqual(self.store.keys(), ["two"])
+
+    def test_bytes_ryos_did_not_write(self):
+        target = f"RYOS/{credentials.namespace(self.folder)}/odd"
+        for blob in ("typed".encode("utf-16-le"), b"\xff\xfe\xfd"):
+            with self.subTest(blob=blob):
+                credentials._windows_api().write(target, blob, "ODD")
+                with self.assertRaises(credentials.ChangedOutside):
+                    self.store.read("odd")
+
+
+class TestScriptSecretStorage(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.db.create_group("H")
+        self.sid = self.db.add("S", "/s.py", "", "", "G")
+        self.other = self.db.add("O", "/o.py", "", "", "H")
+        self.db.set_script_secret(self.sid, "TOKEN", "k1")
+        self.db.set_script_secret(self.other, "TOKEN", "k2")
+
+    def rows(self):
+        with self.db._connect() as conn:
+            return conn.execute("SELECT script_id, name, secret_key FROM script_secrets "
+                                "ORDER BY script_id, name").fetchall()
+
+    def test_a_name_ignores_case(self):
+        self.db.set_script_secret(self.sid, "Token", "k3")
+        self.assertEqual(self.db.script_secrets(self.sid), {"Token": "k3"})
+        self.assertEqual(self.db.script_secrets(self.other), {"TOKEN": "k2"})
+
+    def test_a_cloned_group_refers_to_the_same_secret(self):
+        self.db.clone_group("G", "G2")
+        (new_id,) = [r[0] for r in self.db.list_all() if r[8] == "G2"]
+        self.assertEqual(self.db.script_secrets(new_id), {"TOKEN": "k1"})
+
+    def test_a_clone_and_a_copy_refer_to_the_same_secrets(self):
+        self.db.set_script_secret(self.sid, "SECOND", "k3")
+        for how, new_id in (
+                ("clone", cardmenu.clone(self.db, cardmenu.SCRIPT, self.sid)),
+                ("copy", cardmenu.copy_to_group(self.db, cardmenu.SCRIPT, self.sid, "H"))):
+            with self.subTest(how=how):
+                self.assertNotEqual(new_id, self.sid)
+                self.assertEqual(self.db.script_secrets(new_id),
+                                 {"TOKEN": "k1", "SECOND": "k3"})
+
+    def test_a_copied_pipeline_never_reuses_a_script_with_other_secrets(self):
+        pid = self.db.create_pipeline("P", "G")
+        self.db.add_pipeline_step(pid, self.sid)
+        twin = self.db.add("S", "/s.py", "", "", "H")
+
+        def step_script():
+            new_pid = cardmenu.copy_to_group(self.db, cardmenu.PIPELINE, pid, "H")
+            return self.db.list_pipeline_steps(new_pid)[0][1]
+
+        without = step_script()
+        self.assertNotIn(without, (twin, self.sid))
+        self.assertEqual(self.db.script_secrets(without), {"TOKEN": "k1"})
+        self.db.delete(without)
+        self.db.set_script_secret(twin, "TOKEN", "k9")
+        other = step_script()
+        self.assertNotEqual(other, twin)
+        self.db.delete(other)
+        self.db.set_script_secret(twin, "TOKEN", "k1")
+        self.assertEqual(step_script(), twin)
+
+    def test_deleting_forgets(self):
+        self.db.delete(self.sid)
+        self.assertEqual(self.rows(), [(self.other, "TOKEN", "k2")])
+        self.db.delete_all()
+        self.assertEqual(self.rows(), [])
+
+    def test_import_replace_forgets_its_groups_only(self):
+        path = self.tmp / "out.json"
+        self.db.export_to_file(str(path), group_name="G")
+        self.assertNotIn("k1", path.read_text(encoding="utf-8"))
+        self.db.import_from_file(str(path), replace=True)
+        self.assertEqual(self.rows(), [(self.other, "TOKEN", "k2")])
+
+    def test_the_migration_adds_an_empty_table_and_is_safe_twice(self):
+        from contextlib import closing
+        from ryos.db import _migrate_script_secrets
+        with closing(sqlite3.connect(":memory:")) as conn:
+            _migrate_script_secrets(conn)
+            conn.execute("INSERT INTO script_secrets VALUES (1, 'A', 'k')")
+            _migrate_script_secrets(conn)
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(script_secrets)")],
+                             ["script_id", "name", "secret_key"])
+            self.assertEqual(conn.execute("SELECT * FROM script_secrets").fetchall(),
+                             [(1, "A", "k")])
+
+    def test_setting_reuses_the_key_and_writes_the_store_first(self):
+        store = MemoryStore()
+        sid = self.db.add("N", "/n.py", "", "", "G")
+        credentials.set_secret(self.db, store, sid, "API", "first value")
+        ((name, key),) = self.db.script_secrets(sid).items()
+        self.assertEqual((name, store.held), ("API", {key: "first value"}))
+        credentials.set_secret(self.db, store, sid, "api", "second value")
+        self.assertEqual(self.db.script_secrets(sid), {"api": key})
+        self.assertEqual(store.held, {key: "second value"})
+        with self.assertRaises(credentials.CredentialError):
+            credentials.set_secret(self.db, credentials.NoStore(), sid, "OTHER", "a value")
+        self.assertEqual(self.db.script_secrets(sid), {"api": key})
+        for bad_name, bad_value in (("PATH", "a value"), ("9x", "a value"), ("OK", "abc")):
+            with self.subTest(name=bad_name), self.assertRaises(ValueError):
+                credentials.set_secret(self.db, store, sid, bad_name, bad_value)
+        self.assertEqual(len(store.held), 1)
+
+
+class TestSecretsReachTheSteps(unittest.TestCase):
+    def setUp(self):
+        self.db = _make_db()
+        self.db.create_group("G")
+        self.path = str(Path(__file__).resolve())
+        self.pid = self.db.create_pipeline("P", "G")
+        self.store = MemoryStore()
+        self.q = _queue.Queue()
+        self.launched = []
+        self.outcomes = []
+        self.output = []
+        self.ctl = JobController(
+            JobRegistry(), self.q, self.db,
+            on_output=lambda tab, text, tag, step=None: self.output.append(text),
+            on_status=lambda *a: None, on_notify=lambda *a: None,
+            on_started=lambda *a: None, on_finish=lambda *a: None,
+            on_rename=lambda *a: None, launch=self._launch, secrets=self.store)
+
+    def _launch(self, job, spec, name, sid, token=None):
+        self.launched.append((name, spec))
+        status = self.outcomes.pop(0) if self.outcomes else "ok"
+        self.q.put(("done_tag", job.job_id, sid, status, "ok", "", token))
+
+    def step(self, name, secret=None, **kwargs):
+        sid = self.db.add(name, self.path, "", "python", "G", **kwargs)
+        if secret:
+            credentials.set_secret(self.db, self.store, sid, "TOKEN", secret)
+        return sid, self.db.add_pipeline_step(self.pid, sid)
+
+    def run_it(self):
+        plan = self.ctl.plan_pipeline(self.pid, max_jobs=4, active_group="G",
+                                      candidate_groups=["G"])
+        self.assertTrue(plan.ok, plan.refusal)
+        job = self.ctl.new_job("pipeline", None, self.pid, "P", "G", pipeline_name="P",
+                               pipeline_queue=plan.steps, pipeline_total=len(plan.steps),
+                               param_values=plan.param_values)
+        self.ctl.run_next_pipeline_step(job)
+        self.ctl.pump()
+        return job
+
+    def plan(self, sid):
+        return self.ctl.plan_script(sid, self.path, "", "python", max_jobs=4,
+                                    active_group="G")
+
+    def test_a_secret_wins_over_everything_in_any_case(self):
+        sid, _ = self.step("one", "the secret", env_vars='{"Token": "own", "OWN": "kept"}')
+        self.db.set_pipeline_params(self.pid, [("token", "param")])
+        with mock.patch.dict(os.environ, {"TOKEN": "inherited"}):
+            self.run_it()
+            script = self.plan(sid)
+        self.assertTrue(script.ok, script.refusal)
+        for spec in (self.launched[0][1], script.spec):
+            self.assertEqual({k: v for k, v in spec.env.items() if k.upper() == "TOKEN"},
+                             {"TOKEN": "the secret"})
+            self.assertEqual(spec.env["OWN"], "kept")
+            self.assertEqual(spec.secrets, ("the secret",))
+
+    def test_a_blank_gives_way(self):
+        spec = build_run_spec(["python", "/s.py"], base_env={"PATH": "/bin"},
+                              blank=("TOKEN",), secrets={"Token": "value"})
+        self.assertEqual(spec.env, {"PATH": "/bin", "Token": "value"})
+
+    def test_a_script_without_secrets_inherits_as_before(self):
+        sid, _ = self.step("one")
+        spec = self.plan(sid).spec
+        self.assertEqual((spec.env, spec.secrets), (None, ()))
+
+    def test_a_missing_secret_refuses_the_script(self):
+        sid, _ = self.step("one", "the secret")
+        self.store.held.clear()
+        refusal = self.plan(sid).refusal
+        self.assertEqual((refusal.title, refusal.message, refusal.severity),
+                         ("Secret Missing", "The secret TOKEN is not in Windows Credential "
+                          "Manager. Set it again.", "error"))
+
+    def test_an_unreadable_store_says_why(self):
+        sid, _ = self.step("one", "the secret")
+        for error, said in (
+                (credentials.CredentialError("Access is denied."),
+                 "The secret TOKEN could not be read from Windows Credential Manager: "
+                 "Access is denied."),
+                (credentials.ChangedOutside("x"),
+                 "The secret TOKEN was changed outside RYOS. Set it again.")):
+            with self.subTest(said=said), \
+                    mock.patch.object(self.store, "read", side_effect=error):
+                self.assertEqual(self.plan(sid).refusal.message, said)
+
+    def test_a_missing_secret_fails_the_step_by_its_policy(self):
+        _sid, step_id = self.step("one", "the secret")
+        self.step("two")
+        self.store.held.clear()
+        job = self.run_it()
+        self.assertEqual((self.launched, job.outcome), ([], "error"))
+        self.assertIn("[ERROR] The secret TOKEN is not in Windows Credential Manager. "
+                      "Set it again.\n", self.output)
+        self.db.set_step_policy(step_id, on_failure="continue")
+        self.assertEqual(self.run_it().outcome, "ok")
+        self.assertEqual([name for name, _spec in self.launched], ["two"])
+
+    def test_a_retry_gets_the_value(self):
+        _sid, step_id = self.step("one", "the secret")
+        self.db.set_step_policy(step_id, retries=1)
+        self.outcomes = ["error", "ok"]
+        self.run_it()
+        self.assertEqual([spec.env["TOKEN"] for _name, spec in self.launched],
+                         ["the secret", "the secret"])
+
+    def test_a_masked_line_passes_nothing_on(self):
+        self.step("one", "the secret")
+        job = self.ctl.new_job("pipeline", None, self.pid, "P", "G")
+        job.group_pending = {1}
+        self.assertIsNone(self.ctl._take_value(job, 1, "::ryos set A=***\n"))
+        self.assertEqual(job.step_set, {1: {"A": "***"}})
+        job.step_set = {}
+        job.masker.add(["the secret"])
+        self.assertEqual(
+            self.ctl._take_value(job, 1, "::ryos set A=x-***\n"),
+            "  \u21b3 value not passed on: it holds a secret. Give the later script "
+            "that secret instead.\n")
+        self.assertEqual(job.step_set, {})
+        self.assertIsNone(self.ctl._take_value(job, 1, "::ryos set B=plain\n"))
+        self.assertEqual(job.step_set, {1: {"B": "plain"}})

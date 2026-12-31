@@ -90,6 +90,7 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | `Job` state, `JobRegistry`, capacity split     | `ryos/jobs.py`          |
 | Pipeline sequencing, step policies             | `ryos/job_controller.py`|
 | Pipeline parameters: rules, a run's values     | `ryos/pipelineparams.py` |
+| Secrets: Credential Manager store, masking     | `ryos/credentials.py`   |
 | Launching runs, shared by window and headless  | `ryos/jobhost.py`       |
 | Runs with no window (CLI engine)               | `ryos/headless.py`      |
 | Live records of command-line runs, for the window | `ryos/liveruns.py`   |

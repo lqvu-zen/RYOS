@@ -89,7 +89,7 @@ Module-level constants:
 | `rename_group(old, new)` | — | |
 | `reorder_groups(names)` | — | Persists tab order. |
 | `delete_group(name)` | — | |
-| `clone_group(source, new_name)` | `tuple[int, int]` | `(scripts_copied, pipelines_copied)`. A clone differs from its source in name, id and group only — `detached`, `label_color`, `is_favorite`, presets, step overrides and pipeline parameters all come along. Run history is the deliberate exception: the copy has not run yet. |
+| `clone_group(source, new_name)` | `tuple[int, int]` | `(scripts_copied, pipelines_copied)`. A clone differs from its source in name, id and group only — `detached`, `label_color`, `is_favorite`, presets, step overrides, pipeline parameters and secret references (the same keys, so the same secrets) all come along. Run history is the deliberate exception: the copy has not run yet. |
 | `group_match_counts(query)` | `list[tuple[str, int]]` | `(group_name, matches)` for the search bar; ungrouped bucket last, blank query → `[]`. `%` and `_` are escaped to literals. |
 | `groups_with_match(query)` | `list[str]` | The names from `group_match_counts`, same order. |
 
@@ -157,6 +157,8 @@ local time; the scheduling maths itself lives in `ryos.scheduling`.
 | `replace_param_presets(script_id, presets)` | — | `presets = [(label, params), …]`; replaces all. |
 | `failure_rules(script_id)` | `(list[str], bool)` | The script's own failure patterns in order, and whether the common set (`error:`, `FAILED`, `Traceback`) is ticked. `([], False)` by default. |
 | `set_failure_rules(script_id, patterns, use_common)` | — | Replaces the script's failure patterns and its common-set tick, in one transaction. |
+| `script_secrets(script_id)` | `dict[str, str]` | The secrets the script refers to: variable name to an opaque key in the store (`ryos/credentials.py`). Never a value. |
+| `set_script_secret(script_id, name, key)` | — | Points `name` at `key`, replacing the name in whatever case it was written. |
 
 ### Export / import
 
