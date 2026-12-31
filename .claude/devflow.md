@@ -49,10 +49,10 @@ The devflow skills and agents read this file for everything specific to this pro
 Run from the repo root. All must pass before a change is reviewed.
 
 ```bash
-QT_QPA_PLATFORM=offscreen uv run --no-project --with pytest --with PySide6 --with cryptography pytest -q
+QT_QPA_PLATFORM=offscreen uv run --python 3.14 --no-project --with pytest --with PySide6 --with cryptography pytest -q
 uvx ruff check .
 uvx --with "PySide6>=6.7,<7" mypy
-QT_QPA_PLATFORM=offscreen uv run --no-project --with PySide6 python tests/qt_smoke.py
+QT_QPA_PLATFORM=offscreen uv run --python 3.14 --no-project --with PySide6 python tests/qt_smoke.py
 ```
 
 Also, for changes that reach start-up, runs or the window: `uv run python tests/launch_smoke.py` and `QT_QPA_PLATFORM=offscreen uv run python tests/session_smoke.py`. For changes to the data layer, `uv run python tests/real_data_smoke.py` (copies the real data; counts only).

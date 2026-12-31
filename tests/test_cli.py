@@ -1590,6 +1590,27 @@ class TestSecretCommand(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("SCRIPT NAME", out)
 
+    def test_a_value_that_starts_like_help_is_refused_not_answered_with_help(self):
+        for argv in (("set", "deploy", "TOKEN", "-hh"),
+                     ("set", "deploy", "TOKEN", "-hunter2-long-value"),
+                     ("set", "-hunter2-long-value", "TOKEN"),
+                     ("-hunter2-long-value",),
+                     ("remove", "deploy", "TOKEN", "--yes", "-hunter2-long-value"),
+                     ("list", "deploy", "-hunter2-long-value")):
+            with self.subTest(argv=argv):
+                code, out, err = self.ryos("secret", *argv)
+                self.assertEqual((code, out), (125, ""))
+                self.assertTrue(err.startswith("ryos: "))
+                self.assertNotIn("unter2", err)
+        self.assertEqual((self.questions, self.store.held), ([], {}))
+
+    def test_short_help_still_shows(self):
+        for argv in (("-h",), ("set", "-h"), ("set", "deploy", "TOKEN", "-h")):
+            with self.subTest(argv=argv):
+                code, out, err = self.ryos("secret", *argv)
+                self.assertEqual((code, err), (0, ""))
+                self.assertIn("usage: ryos secret", out)
+
     def test_refusals_and_ctrl_c_save_nothing(self):
         code, _, err = self.ryos("secret", "set", "deploy", "TOKEN")
         self.assertEqual(code, 125)

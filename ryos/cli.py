@@ -243,12 +243,13 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _secret_args(argv: list[str], err: TextIO) -> argparse.Namespace:
-    try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            return _parser().parse_args(argv)
-    except SystemExit as e:
-        if not e.code:
-            raise
+    if not any(word.startswith("-h") and word != "-h" for word in argv):
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                return _parser().parse_args(argv)
+        except SystemExit as e:
+            if not e.code:
+                raise
     print(SECRET_USAGE, file=err)
     raise SystemExit(EXIT_REFUSED)
 
