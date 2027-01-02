@@ -3,8 +3,8 @@ controller, and how a run is launched.
 
 The window (``qtui/jobs.py``) and the headless runner (``headless.py``) both
 host jobs through this, so there is one launch path, one launcher-release
-rule and one schedule sweep for both. What differs between them comes in as
-arguments:
+rule and one schedule sweep for both. Only the window sweeps file triggers.
+What differs between them comes in as arguments:
 
 * ``call_later(seconds, fn)`` runs ``fn`` later **on the thread that pumps**
   -- the controller is not thread-safe, so a launcher release must not reach
@@ -24,15 +24,17 @@ import threading
 from datetime import datetime
 from typing import Callable
 
-from . import estimate, failurepatterns, schedule_runner
+from . import estimate, failurepatterns, schedule_runner, stepvalues
 from .credentials import NoStore, Store
-from .db import SOURCE_MANUAL, SOURCE_SCHEDULE, ScriptDB
+from .db import SOURCE_MANUAL, SOURCE_SCHEDULE, SOURCE_TRIGGER, ScriptDB
 from .job_controller import JobController
 from .jobs import Job, JobRegistry
 from .logger import get_logger
 from .runner import run_subprocess, terminate_tree
 from .runoutput import RunOutput, new_key, path_for
 from .settings import _SETTINGS_DEFAULTS
+from .trigger_runner import TriggerRunner
+from .triggers import FILE_VARIABLE
 
 #: How often the host drains the queue: output appears at this rate.
 PUMP_MS = 80
@@ -63,8 +65,10 @@ class JobHost:
                  on_renamed: Callable[[Job], None] = _ignore,
                  on_step: Callable[..., None] = _ignore,
                  base_notes: bool = False,
-                 secrets: Store = NoStore()) -> None:
+                 secrets: Store = NoStore(),
+                 triggers: TriggerRunner | None = None) -> None:
         self.db = db
+        self._triggers = triggers or TriggerRunner(db)
         #: Live settings: the window updates this dict in place when the
         #: Options dialog saves, so a new cap applies to the next run.
         self.settings = dict(settings or {})
@@ -203,12 +207,14 @@ class JobHost:
     def run_script(self, script_id: int, name: str, path: str, params: str,
                    interpreter: str, *, trigger: str = SOURCE_MANUAL,
                    active_group: str | None = None,
+                   trigger_file: str | None = None,
                    on_refusal: Callable[[object], None] | None = None) -> Job | None:
-        """Start a script, or report why not. The job when it started."""
+        """Start a script, or report why not. The job when it started.
+        ``trigger_file`` is the file that fired its trigger."""
         plan = self.controller.plan_script(
             script_id, path, params, interpreter,
             max_jobs=self._max_jobs(), active_group=active_group,
-            trigger=trigger)
+            trigger=trigger, trigger_file=trigger_file)
         if not plan.ok:
             if on_refusal is not None:
                 on_refusal(plan.refusal)
@@ -229,6 +235,7 @@ class JobHost:
                      trigger: str = SOURCE_MANUAL,
                      active_group: str | None = None,
                      candidate_groups=(), params: dict | None = None,
+                     trigger_file: str | None = None,
                      on_refusal: Callable[[object], None] | None = None) -> Job | None:
         """Start a pipeline, or report why not. The job when it started.
         ``params`` are this run's values; a name left out has its default."""
@@ -241,6 +248,9 @@ class JobHost:
                 on_refusal(plan.refusal)
             return None
         steps = list(plan.steps or [])
+        values = plan.param_values or {}
+        if trigger_file is not None:
+            values = stepvalues.with_value(values, FILE_VARIABLE, trigger_file)
         job = self.controller.new_job(
             "pipeline", script_id=None, pipeline_id=pipeline_id,
             # No emoji bolt: the window's output tab draws one.
@@ -249,7 +259,7 @@ class JobHost:
             trigger=trigger,
             usual_seconds=self._usual("pipeline", pipeline_id),
             output_key=self._new_output_key(),
-            param_values=plan.param_values)
+            param_values=values)
         self._keep_output(job)
         job.start_time = datetime.now()
         self.controller.run_next_pipeline_step(job)
@@ -264,17 +274,28 @@ class JobHost:
             at_capacity=lambda: self.controller.at_capacity(max_jobs),
             running=lambda row: schedule_runner.is_running(
                 row, self.registry.all()),
-            launch=self._launch_scheduled)
+            launch=lambda row: self._launch_item(row, SOURCE_SCHEDULE, "Scheduled"))
 
-    def _launch_scheduled(self, row) -> bool:
-        """Start one scheduled run. False only when its target is gone.
+    def sweep_triggers(self) -> int:
+        """One sweep of the file triggers. Returns runs started."""
+        max_jobs = self._max_jobs()
+        return self._triggers.sweep(
+            at_capacity=lambda: self.controller.at_capacity(max_jobs),
+            running=lambda row: schedule_runner.is_running(
+                row, self.registry.all()),
+            launch=lambda row, file: self._launch_item(
+                row, SOURCE_TRIGGER, "Triggered", file))
+
+    def _launch_item(self, row, source: str, words: str,
+                     trigger_file: str | None = None) -> bool:
+        """Start a schedule's or a trigger's run. False only when its target is gone.
 
         A refusal goes to the status line rather than a dialog: nobody clicked
         anything, and a modal box from a timer would sit over whatever the
         user is doing.
         """
         def refused(refusal) -> None:
-            self._on_status(f"Scheduled run refused: {refusal.title}")
+            self._on_status(f"{words} run refused: {refusal.title}")
 
         script_id, pipeline_id = row[2], row[3]
         if pipeline_id is not None:
@@ -282,7 +303,7 @@ class JobHost:
             if name is None:
                 return False
             # Every group is a candidate, so the pipeline's own group owns it.
-            self.run_pipeline(pipeline_id, name, trigger=SOURCE_SCHEDULE,
+            self.run_pipeline(pipeline_id, name, trigger=source, trigger_file=trigger_file,
                               candidate_groups=list(self.db.list_groups()) + [""],
                               on_refusal=refused)
             return True
@@ -291,6 +312,6 @@ class JobHost:
             return False
         _, name, path, params, interp = rec[:5]
         self.run_script(script_id, name, path, params or "", interp or "",
-                        trigger=SOURCE_SCHEDULE, active_group=rec[5] or "",
-                        on_refusal=refused)
+                        trigger=source, active_group=rec[5] or "",
+                        trigger_file=trigger_file, on_refusal=refused)
         return True

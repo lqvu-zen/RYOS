@@ -96,6 +96,8 @@ files = [
     "ryos/estimate.py",
     "ryos/stats.py",
     "ryos/schedule_runner.py",
+    "ryos/triggers.py",
+    "ryos/trigger_runner.py",
     "ryos/sections.py",
     "ryos/selection.py",
     "ryos/traypolicy.py",

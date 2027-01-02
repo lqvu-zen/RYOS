@@ -11,18 +11,19 @@ increment (running-row teardown).
 
 from __future__ import annotations
 
+import os
 import queue
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import basefolder, credentials, pipelineparams, stepvalues
+from . import basefolder, credentials, pipelineparams, stepvalues, triggers
 from .db import (FAIL_CONTINUE, RUN_PIPELINE, RUN_SCRIPT, RUN_STEP,
                  SOURCE_MANUAL, SOURCE_PIPELINE, TRIGGER_WITH,
                  WHEN_ON_FAILURE, WHEN_ON_SUCCESS)
-from .interpreter import build_command, build_run_spec, resolve_interpreter
+from .interpreter import RunSpec, build_command, build_run_spec, resolve_interpreter
 from .jobs import STOPPED, Job
 from .logger import get_logger
 from .outputpanel import (STEP_FAILED, STEP_OK, STEP_RETRYING, STEP_RUNNING,
@@ -130,6 +131,14 @@ def _too_many_jobs(max_jobs: int) -> Refusal:
                    severity="info")
 
 
+def _run_spec(cmd: list[str], **overrides) -> RunSpec:
+    """`build_run_spec` over RYOS's own environment, less a trigger's file from
+    a run that RYOS itself was started by."""
+    cleaned = triggers.without_inherited(os.environ)
+    spec = build_run_spec(cmd, base_env=cleaned, **overrides)
+    return spec if cleaned is None or spec.env is not None else replace(spec, env=cleaned)
+
+
 class JobController:
     """Drives job allocation, pipeline stepping, and per-job completion.
 
@@ -206,7 +215,8 @@ class JobController:
     def plan_script(self, script_id: int, path: str, params: str,
                     interpreter: str, *, max_jobs: int,
                     active_group: str | None,
-                    trigger: str = SOURCE_MANUAL) -> LaunchPlan:
+                    trigger: str = SOURCE_MANUAL,
+                    trigger_file: str | None = None) -> LaunchPlan:
         """Decide whether a script can run, and with what.
 
         Every refusal the UI can show for an ad-hoc run is decided here, in
@@ -229,10 +239,12 @@ class JobController:
             return LaunchPlan(refusal=Refusal(credentials.REFUSED_TITLE, problem))
         rec = self._db.get(script_id)
         group = (rec[5] or "") if rec else (active_group or "")
-        spec = build_run_spec(cmd,
-                              work_dir=(rec[8] if rec else "") or "",
-                              env_vars=rec[7] if rec else None,
-                              secrets=secrets)
+        spec = _run_spec(cmd,
+                         work_dir=(rec[8] if rec else "") or "",
+                         env_vars=rec[7] if rec else None,
+                         values=(None if trigger_file is None
+                                 else {triggers.FILE_VARIABLE: trigger_file}),
+                         secrets=secrets)
         note = ""
         if self._notes_for(trigger):
             base = self._db.get_group_base_dir(group)
@@ -551,9 +563,9 @@ class JobController:
             self._queue.put(("stderr", job.job_id, f"[ERROR] {problem}\n", token))
             self._queue.put(("done", job.job_id, sid, "error", "", token))
             return
-        spec = build_run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars,
-                              values=job.group_values, blank=job.group_blanks,
-                              secrets=secrets)
+        spec = _run_spec(cmd, work_dir=work_dir or "", env_vars=env_vars,
+                         values=job.group_values, blank=job.group_blanks,
+                         secrets=secrets)
         self._launch(job, spec, name, sid, token)
 
     def _skip_unrunnable_head(self, job: Job) -> None:

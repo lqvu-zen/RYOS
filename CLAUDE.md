@@ -100,6 +100,8 @@ Qt (PySide6) desktop app organized as the `ryos/` package: toolkit-free rules an
 | `ryos-cli add/edit/remove/preset/secret` rules | `ryos/manage.py`        |
 | Recurring schedules (pure, naive local time)   | `ryos/scheduling.py`    |
 | Firing due schedules (shared sweep)            | `ryos/schedule_runner.py` |
+| File triggers: new, settled, skip or queue one | `ryos/triggers.py`      |
+| Listing watched folders, firing triggers       | `ryos/trigger_runner.py` |
 | Run-history formatting                         | `ryos/history.py`       |
 | Time left from history (median of ok runs)     | `ryos/estimate.py`      |
 | Run statistics: success rate, trend, failing step | `ryos/stats.py`      |

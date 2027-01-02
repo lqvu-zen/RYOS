@@ -1077,6 +1077,64 @@ def step_secret(s: Session) -> None:
     ok("secret: the window's run gets it from Credential Manager and shows ***")
 
 
+def triggered_runs(s: Session) -> int:
+    from ryos.db import SOURCE_TRIGGER
+    return sum(r[2] == SOURCE_TRIGGER for r in s.runs(script_id=s.script_id("Watcher")))
+
+
+def wait_for_baseline(s: Session, trigger_id: int) -> bool:
+    runner = s.win._bridge._host._triggers
+    return s.wait_for(lambda: runner._states[trigger_id].watch.known is not None,
+                      "the trigger's first look at its folder")
+
+
+def step_trigger(s: Session) -> None:
+    """A file dropped into a watched folder runs the script once, by the
+    window's own timer (TR-01)."""
+    path = s.work / "watcher.py"
+    path.write_text("import os\nprint('file', os.environ.get('RYOS_TRIGGER_FILE', '-'))\n",
+                    encoding="utf-8")
+    s.db.create_group("Watched")
+    watcher = s.db.add("Watcher", str(path), "", sys.executable, "Watched")
+    s.win.reload()
+    s.win.show_group("Project")
+    inbox = s.work / "inbox"
+    inbox.mkdir()
+    (inbox / "before.txt").write_text("already there", encoding="utf-8")
+    trigger_id = s.db.add_trigger("script", script_id=watcher, folder=str(inbox), enabled=True)
+    wait_for_baseline(s, trigger_id)
+    dropped = inbox / "first one.txt"
+    dropped.write_text("new", encoding="utf-8")
+    s.wait_for(lambda: triggered_runs(s) == 1, "the dropped file to run the script",
+               timeout=30)
+    s.idle("triggered run")
+    if f"file {dropped}" not in s.output("Watcher"):
+        problem(f"the triggered script was not given its file: {s.output('Watcher')!r}")
+    s.pump(8)
+    if triggered_runs(s) != 1:
+        problem(f"one dropped file made {triggered_runs(s)} runs")
+    ok("trigger: a dropped file runs the script once, and the script gets its path")
+
+
+def check_trigger_after_restart(s: Session, trigger, runs: int) -> None:
+    """The trigger is as it was, what it ran on does not run again, and a new
+    file does (TR-03)."""
+    watcher = s.script_id("Watcher")
+    if trigger is None or s.db.get_trigger(script_id=watcher) != trigger:
+        problem(f"the trigger was {trigger}, after a restart it is "
+                f"{s.db.get_trigger(script_id=watcher)}")
+        return
+    wait_for_baseline(s, trigger[0])
+    s.pump(12)
+    if triggered_runs(s) != runs:
+        problem(f"after a restart the files already there made "
+                f"{triggered_runs(s) - runs} more runs")
+    (Path(trigger[4]) / "second.txt").write_text("new", encoding="utf-8")
+    s.wait_for(lambda: triggered_runs(s) == runs + 1,
+               "a file dropped after the restart to run the script", timeout=30)
+    s.idle("triggered run after a restart")
+
+
 def step_restart(s: Session, build, settings_loader) -> None:
     win = s.win
     # History older than the retention window goes at start-up (HI-05); a
@@ -1091,6 +1149,7 @@ def step_restart(s: Session, build, settings_loader) -> None:
     recent = s.db.record_run("script", name="Say hello", script_id=hello,
                              started_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
                              status="ok", exit_code=0)
+    trigger, triggered = s.db.get_trigger(script_id=s.script_id("Watcher")), triggered_runs(s)
     if not win.quit_app():
         problem("quitting was refused")
     s.pump(0.3)
@@ -1124,10 +1183,12 @@ def step_restart(s: Session, build, settings_loader) -> None:
     if old_file in kept or not others or not others <= kept:
         problem(f"start-up pruning left {len(kept)} output files of {len(others)} recent "
                 f"ones; the 2000 run's is {'still there' if old_file in kept else 'gone'}")
+    check_trigger_after_restart(s, trigger, triggered)
     win2.quit_app()
     s.pump(0.2)
     ok("restart: groups, scripts, the pipeline, options, theme and the last group "
-       "all come back; history past its retention is pruned")
+       "all come back; history past its retention is pruned; the trigger is kept, "
+       "runs nothing twice and still fires")
 
 
 def run_both(args) -> int:
@@ -1284,6 +1345,7 @@ def main() -> int:
              lambda: step_import_replace(s),
              lambda: step_options_and_theme(s, Path(settings_mod._SETTINGS_PATH)),
              lambda: step_secret(s),
+             lambda: step_trigger(s),
              lambda: step_restart(s, build, load_settings)]
     for step in steps:
         _STEP_START[0] = len(PROBLEMS)

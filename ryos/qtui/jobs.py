@@ -9,6 +9,7 @@ shared with the headless runner. What is Qt-shaped is here, and small:
   ``QTimer.singleShot``, so it reaches the controller on the thread that
   pumps it.
 * **Schedules.** A second ``QTimer`` runs the host's schedule sweep.
+* **File triggers.** A third runs its trigger sweep.
 * **Signals.** The controller's callbacks become signals for the window.
 """
 
@@ -19,7 +20,7 @@ from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import schedule_runner
+from .. import schedule_runner, trigger_runner
 from ..credentials import NoStore, Store
 from ..db import SOURCE_MANUAL, ScriptDB
 from ..jobhost import PUMP_BUDGET, PUMP_MS, JobHost
@@ -75,11 +76,15 @@ class JobBridge(QObject):
         self._schedule_timer = QTimer(self)
         self._schedule_timer.setSingleShot(True)
         self._schedule_timer.timeout.connect(self._tick_schedules)
+        self._trigger_timer = QTimer(self)
+        self._trigger_timer.setSingleShot(True)
+        self._trigger_timer.timeout.connect(self._tick_triggers)
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> None:
         self._timer.start()
         self._schedule_timer.start(schedule_runner.FIRST_TICK_MS)
+        self._trigger_timer.start(trigger_runner.FIRST_TICK_MS)
 
     def _pump(self) -> None:
         # Budgeted, so a chatty step cannot hold the event loop; what is left
@@ -90,6 +95,7 @@ class JobBridge(QObject):
         """Stop draining and terminate anything still running (window close)."""
         self._timer.stop()
         self._schedule_timer.stop()
+        self._trigger_timer.stop()
         self._host.stop_all()
 
     def stop_job(self, job) -> None:
@@ -129,3 +135,15 @@ class JobBridge(QObject):
     def run_due_schedules(self, now: datetime | None = None) -> int:
         """One sweep of the shared schedule policy. Returns runs started."""
         return self._host.run_due_schedules(now)
+
+    def _tick_triggers(self) -> None:
+        """Sweep, then re-arm. One bad trigger never stops the timer."""
+        try:
+            self.sweep_triggers()
+        except Exception:
+            _log.warning("Trigger tick failed", exc_info=True)
+        finally:
+            self._trigger_timer.start(trigger_runner.TICK_MS)
+
+    def sweep_triggers(self) -> int:
+        return self._host.sweep_triggers()

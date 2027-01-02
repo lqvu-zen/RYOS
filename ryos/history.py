@@ -81,6 +81,7 @@ _SOURCE_WORD = {
     "startup": "Startup",
     "cli": "CLI",
     "agent": "Agent",
+    "trigger": "Trigger",
 }
 
 

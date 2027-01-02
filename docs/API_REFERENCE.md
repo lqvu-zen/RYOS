@@ -53,7 +53,7 @@ Module-level constants:
 | --- | --- | --- |
 | `add(name, path, params, interpreter, group_name="", temp_param=0, detached=0, env_vars=None, work_dir="")` | `int` (new id) | Appends at the end of the order. |
 | `update(script_id, name, path, params, interpreter, group_name="", temp_param=None, detached=None, env_vars=None, work_dir=None)` | — | Any `None` leaves that field untouched. |
-| `delete(script_id)` | — | Also deletes the script's pipeline steps, presets and schedule; its run history stays. |
+| `delete(script_id)` | — | Also deletes the script's pipeline steps, presets, schedule and file trigger; its run history stays. |
 | `delete_many(ids: list[int])` | — | As `delete`, for each. |
 | `delete_all()` | — | Removes every script, as `delete` does; the pipelines stay, with no steps. |
 | `pipelines_using(script_ids)` | list of names | Pipelines with a step running any of these scripts — what a delete prompt names. |
@@ -102,7 +102,7 @@ Module-level constants:
 | `copy_pipeline_to_group(pipeline_id, group_name, script_map, name)` | `int` (new id) | Copy / Paste into another group: a copy named `name` in `group_name`, each step pointed at `script_map[old script id]` (unmapped scripts kept). Every step field comes along, and the parameters, star and highlight, as in `clone_pipeline`. Raises `ValueError` if not found. |
 | `pipeline_identity(pipeline_id)` | `(name, group_name)` or `None` | |
 | `rename_pipeline(pipeline_id, name)` | — | |
-| `delete_pipeline(pipeline_id)` | — | Also deletes its steps, its parameters and its schedule. |
+| `delete_pipeline(pipeline_id)` | — | Also deletes its steps, its parameters, its schedule and its file trigger. |
 | `pipeline_params(pipeline_id)` | list of `(name, default)` | The pipeline's parameters, in order. |
 | `set_pipeline_params(pipeline_id, params)` | — | Replaces the pipeline's parameters, in one transaction. `params` = `[(name, default), …]`. |
 | `list_pipelines(group_name)` | list of `(id, name, is_favorite, label_color)` | |
@@ -148,6 +148,21 @@ local time; the scheduling maths itself lives in `ryos.scheduling`.
 | `mark_schedule_fired(schedule_id, next_run_at, last_run_at=None)` | — | |
 | `set_schedule_enabled(schedule_id, enabled)` | — | |
 | `scheduled_ids()` | `tuple[set, set]` | `(script_ids, pipeline_ids)` carrying an enabled schedule — one query for the whole card list. |
+
+### Triggers
+
+Added in schema v15. An item carries at most one file trigger. The rules are in
+`ryos.triggers`; `trigger_runner.TriggerRunner.sweep` lists the folders and
+starts the runs.
+
+| Method | Returns | Notes |
+| --- | --- | --- |
+| `add_trigger(kind, *, script_id=None, pipeline_id=None, folder, rule="skip", enabled=False)` | `int` (new id) | `kind` is `"script"` or `"pipeline"`; `rule` is `"skip"` or `"queue"`, and anything else acts as `"skip"`. |
+| `update_trigger(trigger_id, *, folder, rule, enabled)` | — | |
+| `delete_trigger(trigger_id)` | — | |
+| `get_trigger(*, script_id=None, pipeline_id=None)` | tuple or `None` | The one trigger for that item. |
+| `list_triggers(*, script_id=None, pipeline_id=None, enabled_only=False)` | list of 8-tuples | `(id, kind, script_id, pipeline_id, folder, rule, enabled, created_at)`. |
+| `set_trigger_enabled(trigger_id, enabled)` | — | |
 
 ### Parameter presets
 
@@ -570,7 +585,7 @@ imports no Qt).
 | --- | --- |
 | `main.py` | `build(settings=…, show=True)` → `(app, window)`: everything start-up does short of the event loop. `run(settings=…)` adds the loop. The one place real effects are passed into the window. |
 | `shell.py` | `MainWindow` — tabs, sections, search, select mode, menus, output panel, placement, tray and close rules. Real effects are constructor arguments that do nothing by default; prompts (`ask_yes_no`, `ask_text`, `warn`, `run_dialog`, …) are attributes a test can replace. |
-| `jobs.py` | `JobBridge` — runs scripts and pipelines through `JobController`, drains the output queue on a `QTimer`, and runs the schedule sweep. |
+| `jobs.py` | `JobBridge` — runs scripts and pipelines through `JobController`, drains the output queue on a `QTimer`, and runs the schedule and file trigger sweeps. |
 | `cards.py` | `ScriptCard`, `PipelineCard`; `set_last_status` / `set_last_run` update a card in place after a run. |
 | `scriptdialog.py`, `pipeline.py` | `ScriptDialog`, `PipelineEditorDialog`. |
 | `dialogs.py`, `smalldialogs.py` | `OptionsDialog` (generated from `settings_schema`); new group, base folder, parameters, schedule, run history, close-to-tray. |

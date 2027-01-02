@@ -55,6 +55,7 @@ SOURCE_SCHEDULE = "schedule"
 SOURCE_STARTUP = "startup"
 SOURCE_CLI = "cli"
 SOURCE_AGENT = "agent"
+SOURCE_TRIGGER = "trigger"
 
 
 # --- Schema versioning -------------------------------------------------------
@@ -216,6 +217,8 @@ def _forget_scripts(conn, where: str, args=()) -> None:
     conn.execute(f"DELETE FROM script_param_presets WHERE script_id IN ({ids})", args)
     conn.execute(f"DELETE FROM schedules WHERE kind='script' AND script_id IN ({ids})",
                  args)
+    conn.execute(f"DELETE FROM triggers WHERE kind='script' AND script_id IN ({ids})",
+                 args)
     conn.execute(f"DELETE FROM failure_rules WHERE script_id IN ({ids})", args)
     conn.execute(f"DELETE FROM script_secrets WHERE script_id IN ({ids})", args)
 
@@ -340,13 +343,22 @@ def _migrate_script_secrets(conn):
                  "secret_key TEXT NOT NULL, PRIMARY KEY (script_id, name))")
 
 
+def _migrate_triggers(conn):
+    """Runs started by a new file in a folder. Off by default, as a schedule is."""
+    conn.execute("CREATE TABLE IF NOT EXISTS triggers ("
+                 "id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, "
+                 "script_id INTEGER, pipeline_id INTEGER, folder TEXT NOT NULL, "
+                 "rule TEXT NOT NULL DEFAULT 'skip', enabled INTEGER NOT NULL DEFAULT 0, "
+                 "created_at TEXT NOT NULL)")
+
+
 _MIGRATIONS: dict = {2: _migrate_step_trigger_mode, 3: _migrate_label_color,
                      4: _migrate_script_env, 5: _migrate_run_history,
                      6: _migrate_schedules, 7: _migrate_step_failure_policy,
                      8: _migrate_drop_orphans, 9: _migrate_agent_exposed,
                      10: _migrate_meta, 11: _migrate_failure_patterns,
                      12: _migrate_run_output, 13: _migrate_pipeline_params,
-                     14: _migrate_script_secrets}
+                     14: _migrate_script_secrets, 15: _migrate_triggers}
 
 SCHEMA_VERSION = max((_BASELINE_VERSION, *_MIGRATIONS))
 
@@ -776,11 +788,16 @@ class ScriptDB:
                     for pid in pipe_ids:
                         conn.execute("DELETE FROM pipeline_steps WHERE pipeline_id=?", (pid,))
                         conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pid,))
+                        conn.execute("DELETE FROM triggers WHERE kind='pipeline' "
+                                     "AND pipeline_id=?", (pid,))
                     conn.execute("DELETE FROM pipelines WHERE COALESCE(group_name,'')=?", (gname,))
                     conn.execute("DELETE FROM failure_rules WHERE script_id IN (SELECT id "
                                  "FROM scripts WHERE COALESCE(group_name,'')=?)", (gname,))
                     conn.execute("DELETE FROM script_secrets WHERE script_id IN (SELECT id "
                                  "FROM scripts WHERE COALESCE(group_name,'')=?)", (gname,))
+                    conn.execute("DELETE FROM triggers WHERE kind='script' AND script_id IN "
+                                 "(SELECT id FROM scripts WHERE COALESCE(group_name,'')=?)",
+                                 (gname,))
                     conn.execute("DELETE FROM scripts   WHERE COALESCE(group_name,'')=?", (gname,))
                     if gname:
                         conn.execute("DELETE FROM groups WHERE name=?", (gname,))
@@ -1050,6 +1067,63 @@ class ScriptDB:
             ).fetchall()
         return ({r[0] for r in rows if r[0] is not None},
                 {r[1] for r in rows if r[1] is not None})
+
+    def add_trigger(self, kind: str, *, script_id: int | None = None,
+                    pipeline_id: int | None = None, folder: str,
+                    rule: str = "skip", enabled: bool = False) -> int:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO triggers (kind, script_id, pipeline_id, folder, rule, "
+                "enabled, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (kind, script_id, pipeline_id, folder, rule, 1 if enabled else 0,
+                 datetime.now().isoformat(timespec="seconds")),
+            )
+            conn.commit()
+            return cur.lastrowid
+
+    def update_trigger(self, trigger_id: int, *, folder: str, rule: str,
+                       enabled: bool) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE triggers SET folder=?, rule=?, enabled=? WHERE id=?",
+                         (folder, rule, 1 if enabled else 0, trigger_id))
+            conn.commit()
+
+    def delete_trigger(self, trigger_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM triggers WHERE id=?", (trigger_id,))
+            conn.commit()
+
+    def get_trigger(self, *, script_id: int | None = None,
+                    pipeline_id: int | None = None):
+        """The trigger for one item, or None. An item carries at most one."""
+        rows = self.list_triggers(script_id=script_id, pipeline_id=pipeline_id)
+        return rows[0] if rows else None
+
+    def list_triggers(self, *, script_id: int | None = None,
+                      pipeline_id: int | None = None,
+                      enabled_only: bool = False) -> list:
+        """(id, kind, script_id, pipeline_id, folder, rule, enabled, created_at)."""
+        sql = ("SELECT id, kind, script_id, pipeline_id, folder, rule, enabled, "
+               "created_at FROM triggers")
+        where, args = [], []
+        if script_id is not None:
+            where.append("script_id=?")
+            args.append(script_id)
+        if pipeline_id is not None:
+            where.append("pipeline_id=?")
+            args.append(pipeline_id)
+        if enabled_only:
+            where.append("enabled=1")
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        with self._connect() as conn:
+            return conn.execute(sql + " ORDER BY id ASC", args).fetchall()
+
+    def set_trigger_enabled(self, trigger_id: int, enabled: bool) -> None:
+        with self._connect() as conn:
+            conn.execute("UPDATE triggers SET enabled=? WHERE id=?",
+                         (1 if enabled else 0, trigger_id))
+            conn.commit()
 
     # ---- run history -----------------------------------------------------
 
@@ -1617,6 +1691,8 @@ class ScriptDB:
     def delete_pipeline(self, pipeline_id: int):
         with self._connect() as conn:
             conn.execute("DELETE FROM schedules WHERE kind='pipeline' AND pipeline_id=?",
+                         (pipeline_id,))
+            conn.execute("DELETE FROM triggers WHERE kind='pipeline' AND pipeline_id=?",
                          (pipeline_id,))
             conn.execute("DELETE FROM pipeline_steps WHERE pipeline_id=?", (pipeline_id,))
             conn.execute("DELETE FROM pipeline_params WHERE pipeline_id=?", (pipeline_id,))

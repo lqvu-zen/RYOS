@@ -4768,7 +4768,7 @@ class TestRunHistoryFormatting(unittest.TestCase):
         from ryos.history import format_source
         for source, word in (("manual", "You"), ("schedule", "Schedule"),
                              ("pipeline", "Pipeline"), ("cli", "CLI"), ("agent", "Agent"),
-                             ("startup", "Startup"), ("other", "other"), (None, "—")):
+                             ("trigger", "Trigger"), ("startup", "Startup"), ("other", "other"), (None, "—")):
             with self.subTest(source=source):
                 self.assertEqual(format_source(source), word)
         header = header_row()
@@ -5325,6 +5325,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
         "list_param_presets": 3,
         "list_runs": 11,
         "list_schedules": 11,
+        "list_triggers": 8,
         "list_groups_with_meta": 2,
         "pipeline_params": 2,
     }
@@ -5342,6 +5343,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
                           started_at=datetime.datetime.now(), status="ok")
         cls.db.add_schedule("script", script_id=cls.sid, spec_type=DAILY,
                             spec=json.dumps({"at": "09:00"}))
+        cls.db.add_trigger("script", script_id=cls.sid, folder="/in")
 
     def _rows(self, name):
         calls = {
@@ -5352,6 +5354,7 @@ class TestRowWidthsArePinned(unittest.TestCase):
             "list_param_presets": lambda: self.db.list_param_presets(self.sid),
             "list_runs": lambda: self.db.list_runs(script_id=self.sid),
             "list_schedules": lambda: self.db.list_schedules(script_id=self.sid),
+            "list_triggers": lambda: self.db.list_triggers(script_id=self.sid),
             "list_groups_with_meta": lambda: self.db.list_groups_with_meta(),
             "pipeline_params": lambda: self.db.pipeline_params(self.pid),
         }
@@ -14086,3 +14089,807 @@ class TestSecretsReachTheSteps(unittest.TestCase):
         self.assertEqual(job.step_set, {})
         self.assertIsNone(self.ctl._take_value(job, 1, "::ryos set B=plain\n"))
         self.assertEqual(job.step_set, {1: {"B": "plain"}})
+
+
+from ryos import jobhost, trigger_runner, triggers  # noqa: E402
+from ryos.triggers import QUEUE_ONE, SKIP, Listing, Seen, Watch  # noqa: E402
+
+
+class TestTriggerRules(unittest.TestCase):
+    """Which files in a listing are new, and when each has finished arriving."""
+
+    def setUp(self):
+        self.watch = Watch()
+        self.see(0)
+
+    def see(self, at, *, absorb=False, **files):
+        return self.watch.take(
+            Listing({name.replace("_", "."): seen for name, seen in files.items()}, at, at),
+            absorb=absorb)
+
+    def test_what_is_there_at_first_never_fires(self):
+        self.watch = Watch()
+        for at in (0, 6, 12, 18):
+            with self.subTest(at=at):
+                self.assertEqual(self.see(at, old_txt=Seen(1, 1, True)), [])
+        self.assertEqual(self.watch.due(100), frozenset())
+
+    def test_a_dropped_file_fires_once(self):
+        new = Seen(1, 1, True)
+        self.assertEqual([self.see(at, a_txt=new) for at in (2, 4, 6.9, 7, 9, 20, 60)],
+                         [[], [], [], ["a.txt"], [], [], []])
+
+    def test_a_growing_file_fires_once_at_the_end(self):
+        seen = [(at, self.see(at, a_txt=Seen(size, 1, True)))
+                for at, size in ((0, 10), (2, 20), (4, 30), (6, 30), (8, 30), (10, 30),
+                                 (12, 30), (20, 30))]
+        self.assertEqual([at for at, settled in seen if settled == ["a.txt"]], [10])
+
+    def test_a_file_whose_time_moves_has_not_settled(self):
+        self.assertEqual([self.see(at, a_txt=Seen(30, mtime, True))
+                          for at, mtime in ((2, 1), (4, 2), (6, 3), (8, 3), (10, 3), (12, 3))],
+                         [[], [], [], [], [], ["a.txt"]])
+
+    def test_a_locked_file_fires_when_it_opens(self):
+        locked, free = Seen(30, 1, False), Seen(30, 1, True)
+        self.assertEqual([self.see(at, a_txt=seen) for at, seen in (
+            (2, locked), (8, locked), (60, locked), (62, free), (64, free))],
+            [[], [], [], ["a.txt"], []])
+
+    def test_only_files_old_enough_are_opened(self):
+        self.see(2, a_txt=Seen(1, 1))
+        self.assertEqual(self.watch.due(6.9), frozenset())
+        self.assertEqual(self.watch.due(7), frozenset({"a.txt"}))
+
+    def test_a_listing_must_begin_five_seconds_after_the_last_one_ended(self):
+        new = {"a.txt": Seen(1, 1, True)}
+        self.watch.take(Listing(new, 2, 30), absorb=False)
+        self.assertEqual(self.watch.take(Listing(new, 32, 60), absorb=False), [])
+        self.assertEqual(self.watch.take(Listing(new, 35, 61), absorb=False), ["a.txt"])
+
+    def test_a_rewrite_fires_again(self):
+        first, second = Seen(1, 1, True), Seen(1, 2, True)
+        self.assertEqual([self.see(at, a_txt=seen) for at, seen in (
+            (2, first), (8, first), (10, second), (12, second), (16, second), (30, second))],
+            [[], ["a.txt"], [], [], ["a.txt"], []])
+
+    def test_deleted_before_it_settled_gives_nothing(self):
+        self.see(2, a_txt=Seen(1, 1, True))
+        self.assertEqual(self.see(4), [])
+        self.assertEqual(self.see(8, a_txt=Seen(1, 1, True)), [])
+        self.assertEqual(self.see(14, a_txt=Seen(1, 1, True)), ["a.txt"])
+
+    def test_temporary_names_are_ignored_in_any_case(self):
+        for name in ("a.tmp", "a.PART", "a.partial", "a.pdf.crdownload", "a.download",
+                     "a.opdownload", "~$a.docx", ".~a.ods", "Desktop.ini", "Thumbs.db"):
+            with self.subTest(name=name):
+                self.assertTrue(triggers.ignored(name))
+        for name in ("a.pdf", "tmp", "part.txt", "a.tmp.txt", "~a.txt", ".hidden"):
+            with self.subTest(name=name):
+                self.assertFalse(triggers.ignored(name))
+
+    def test_an_unreadable_file_neither_fires_nor_fires_again(self):
+        new = Seen(1, 1, True)
+        self.assertEqual(self.see(2, a_txt=None), [])
+        self.assertEqual(self.see(10, a_txt=None), [])
+        self.assertEqual(self.see(12, a_txt=new), [])
+        self.assertEqual(self.see(14, a_txt=None), [])
+        self.assertEqual(self.see(18, a_txt=new), ["a.txt"])
+        self.assertEqual(self.see(20, a_txt=None), [])
+        self.assertEqual([self.see(at, a_txt=new) for at in (22, 30)], [[], []])
+
+    def test_a_file_unreadable_at_first_was_still_there_at_first(self):
+        self.watch = Watch()
+        self.see(0, old_txt=None)
+        self.assertEqual([self.see(at, old_txt=Seen(1, 1, True)) for at in (2, 8, 14)],
+                         [[], [], []])
+
+    def test_absorbing_makes_everything_known(self):
+        new = Seen(1, 1, True)
+        self.see(2, a_txt=new)
+        self.assertEqual(self.see(8, absorb=True, a_txt=new, b_txt=new), [])
+        self.assertEqual([self.see(at, a_txt=new, b_txt=new) for at in (10, 16)], [[], []])
+
+    def test_settled_files_come_oldest_first(self):
+        new = Seen(1, 1, True)
+        self.see(2, z_txt=new)
+        self.see(3, z_txt=new, b_txt=new, a_txt=new)
+        self.assertEqual(self.see(20, a_txt=new, b_txt=new, z_txt=new),
+                         ["z.txt", "a.txt", "b.txt"])
+
+    def test_choosing_under_skip(self):
+        for rule in (SKIP, "something else"):
+            with self.subTest(rule=rule):
+                self.assertEqual(self.watch.choose(["a", "b"], rule, True), "a")
+                self.assertIsNone(self.watch.waiting)
+                self.assertIsNone(self.watch.choose(["a", "b"], rule, False))
+                self.assertIsNone(self.watch.waiting)
+                self.assertIsNone(self.watch.choose([], rule, True))
+
+    def test_choosing_under_queue_one(self):
+        steps = [(["a", "b", "c"], True, "a", "c"), ([], False, None, "c"),
+                 (["d"], False, None, "d"), (["e"], True, "d", "e"),
+                 ([], True, "e", None), ([], True, None, None)]
+        for settled, can_start, runs, waits in steps:
+            with self.subTest(settled=settled, can_start=can_start):
+                self.assertEqual(self.watch.choose(settled, QUEUE_ONE, can_start), runs)
+                self.assertEqual(self.watch.waiting, waits)
+
+    def test_a_waiting_file_that_is_unreadable_keeps_waiting(self):
+        self.watch.waiting = "a.txt"
+        self.see(2, a_txt=None)
+        self.assertIsNone(self.watch.choose([], QUEUE_ONE, True))
+        self.assertEqual(self.watch.waiting, "a.txt")
+
+    def test_without_inherited(self):
+        environ = {"PATH": "/bin", "Ryos_Trigger_File": "old"}
+        self.assertEqual(triggers.without_inherited(environ), {"PATH": "/bin"})
+        self.assertIsNone(triggers.without_inherited({"PATH": "/bin"}))
+        self.assertEqual(len(environ), 2)
+
+
+class TestTriggerRunner(unittest.TestCase):
+    """The sweep, with a clock that moves two seconds a sweep and made-up folders."""
+
+    def setUp(self):
+        self.db = _make_db()
+        self.now = 0.0
+        self.folders = {"/in": {}}
+        self.locked = set()
+        self.listed = []
+        self.launched = []
+        self.busy = set()
+        self.full = False
+        self.found = True
+        self.lasts = False
+        self.sid = self.db.add("s", "/x/s.py", "", "", "")
+        self.runner = self.make_runner()
+
+    def make_runner(self, start=lambda fn: fn()):
+        return trigger_runner.TriggerRunner(self.db, clock=lambda: self.now,
+                                            lister=self.lister, start=start)
+
+    def lister(self, folder, probe):
+        self.listed.append(folder)
+        files = self.folders[folder]
+        if isinstance(files, Exception):
+            raise files
+        return {name: Seen(size, mtime, name in probe and name not in self.locked)
+                for name, (size, mtime) in files.items()}
+
+    def launch(self, row, file):
+        if not self.found:
+            return False
+        self.launched.append((row[0], file))
+        self.busy.add(row[0])
+        return True
+
+    def sweep(self, times=1):
+        fired = 0
+        for _ in range(times):
+            self.now += 2
+            fired += self.runner.sweep(at_capacity=lambda: self.full,
+                                       running=lambda row: row[0] in self.busy,
+                                       launch=self.launch)
+            if not self.lasts:
+                self.busy -= {trigger_id for trigger_id, _file in self.launched}
+        return fired
+
+    def trigger(self, folder="/in", rule=SKIP, **kw):
+        kw.setdefault("script_id", self.sid)
+        return self.db.add_trigger("script", folder=folder, rule=rule, enabled=True, **kw)
+
+    def drop(self, *names, folder="/in", mtime=1):
+        for name in names:
+            self.folders[folder][name] = (1, mtime)
+
+    def files(self):
+        return [os.path.basename(file) for _id, file in self.launched]
+
+    def test_a_dropped_file_runs_once_with_its_full_path(self):
+        trigger_id = self.trigger()
+        self.drop("old.txt")
+        self.sweep(3)
+        self.drop("a.txt")
+        self.assertEqual(self.sweep(10), 1)
+        self.assertEqual(self.launched, [(trigger_id, os.path.join("/in", "a.txt"))])
+
+    def test_a_finished_download_runs_under_its_real_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.lister = trigger_runner.list_folder
+            self.runner = self.make_runner()
+            self.trigger(tmp)
+            self.sweep(2)
+            partial = Path(tmp) / "a.pdf.crdownload"
+            partial.write_bytes(b"1")
+            self.assertEqual(self.sweep(10), 0)
+            partial.rename(Path(tmp) / "a.pdf")
+            self.assertEqual(self.sweep(10), 1)
+            self.assertEqual(self.launched[0][1], os.path.join(tmp, "a.pdf"))
+
+    def test_a_disabled_trigger_lists_nothing(self):
+        self.db.add_trigger("script", script_id=self.sid, folder="/in")
+        self.sweep(3)
+        self.assertEqual(self.listed, [])
+
+    def test_skip_runs_the_first_of_a_burst(self):
+        self.trigger()
+        self.sweep(2)
+        self.drop("b.txt", "a.txt", "c.txt")
+        self.assertEqual(self.sweep(20), 1)
+        self.assertEqual(self.files(), ["a.txt"])
+
+    def test_queue_one_runs_the_first_then_the_newest(self):
+        trigger_id = self.trigger(rule=QUEUE_ONE)
+        self.lasts = True
+        self.sweep(2)
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.drop(name)
+            self.sweep()
+        self.sweep(10)
+        self.assertEqual(self.files(), ["a.txt"])
+        self.busy.clear()
+        self.sweep(3)
+        self.assertEqual(self.files(), ["a.txt", "c.txt"])
+        self.busy.discard(trigger_id)
+        self.sweep(10)
+        self.assertEqual(self.files(), ["a.txt", "c.txt"])
+
+    def test_a_queued_file_waits_through_the_cap(self):
+        self.trigger(rule=QUEUE_ONE)
+        self.sweep(2)
+        self.full = True
+        self.drop("a.txt")
+        self.assertEqual(self.sweep(10), 0)
+        self.full = False
+        self.sweep(3)
+        self.assertEqual(self.files(), ["a.txt"])
+
+    def test_a_queued_file_that_vanished_is_dropped(self):
+        self.trigger(rule=QUEUE_ONE)
+        self.sweep(2)
+        self.full = True
+        self.drop("a.txt")
+        self.sweep(10)
+        del self.folders["/in"]["a.txt"]
+        self.sweep(2)
+        self.full = False
+        self.assertEqual(self.sweep(5), 0)
+
+    def test_a_queued_file_that_changed_settles_again_first(self):
+        self.trigger(rule=QUEUE_ONE)
+        self.sweep(2)
+        self.full = True
+        self.drop("a.txt")
+        self.sweep(10)
+        self.drop("a.txt", mtime=2)
+        self.sweep(2)
+        self.full = False
+        self.assertEqual(self.sweep(2), 0)
+        self.assertEqual(self.sweep(10), 1)
+
+    def test_switching_to_skip_forgets_the_queued_file(self):
+        trigger_id = self.trigger(rule=QUEUE_ONE)
+        self.sweep(2)
+        self.full = True
+        self.drop("a.txt")
+        self.sweep(10)
+        self.db.update_trigger(trigger_id, folder="/in", rule=SKIP, enabled=True)
+        self.sweep(2)
+        self.db.update_trigger(trigger_id, folder="/in", rule=QUEUE_ONE, enabled=True)
+        self.full = False
+        self.assertEqual(self.sweep(10), 0)
+
+    def test_skip_drops_at_the_cap(self):
+        self.trigger()
+        self.sweep(2)
+        self.full = True
+        self.drop("a.txt")
+        self.sweep(10)
+        self.full = False
+        self.assertEqual(self.sweep(10), 0)
+
+    def test_skip_drops_what_arrives_during_a_run(self):
+        self.trigger()
+        self.lasts = True
+        self.sweep(2)
+        self.drop("a.txt")
+        self.sweep(6)
+        self.drop("result.txt")
+        self.sweep(6)
+        self.busy.clear()
+        self.sweep(10)
+        self.assertEqual(self.files(), ["a.txt"])
+        self.drop("b.txt")
+        self.sweep(10)
+        self.assertEqual(self.files(), ["a.txt", "b.txt"])
+
+    def test_what_a_run_wrote_just_before_it_ended_does_not_restart_it(self):
+        self.trigger()
+        self.lasts = True
+        self.sweep(2)
+        self.drop("a.txt")
+        self.sweep(6)
+        self.assertEqual(self.files(), ["a.txt"])
+        self.drop("result.txt")
+        self.busy.clear()
+        self.assertEqual(self.sweep(20), 0)
+
+    def test_what_a_run_shorter_than_a_sweep_wrote_does_not_restart_it(self):
+        self.trigger()
+        self.sweep(2)
+        self.drop("a.txt")
+        while not self.launched:
+            self.sweep()
+            self.assertLess(self.now, 60)
+        self.drop("result.txt")
+        self.assertEqual(self.sweep(20), 0)
+
+    def test_what_a_run_wrote_is_still_known_after_an_outage(self):
+        self.trigger()
+        self.sweep(2)
+        self.drop("a.txt")
+        while not self.launched:
+            self.sweep()
+            self.assertLess(self.now, 60)
+        files = {**self.folders["/in"], "result.txt": (1, 1)}
+        self.folders["/in"] = OSError("gone")
+        with self.assertLogs("ryos.trigger_runner", "WARNING"):
+            self.sweep(5)
+        self.folders["/in"] = files
+        self.assertEqual(self.sweep(20), 0)
+
+    def test_a_run_during_a_slow_listing_is_noticed(self):
+        work = []
+        self.runner = self.make_runner(start=work.append)
+        trigger_id = self.trigger()
+        self.sweep()
+        work.pop()()
+        self.sweep()
+        self.busy.add(trigger_id)
+        self.sweep()
+        self.busy.clear()
+        work.pop()()
+        self.drop("result.txt")
+        for _ in range(10):
+            self.assertEqual(self.sweep(), 0)
+            work.pop()()
+
+    def test_a_missing_folder_is_retried_and_warned_of_once(self):
+        trigger_id = self.trigger()
+        self.drop("old.txt")
+        self.sweep(2)
+        files = self.folders["/in"]
+        self.folders["/in"] = OSError("the share is gone")
+        with self.assertLogs("ryos.trigger_runner", "WARNING") as logs:
+            self.sweep(10)
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[6], 1)
+        self.folders["/in"] = {**files, "new.txt": (1, 1)}
+        self.sweep(10)
+        self.assertEqual(self.launched, [(trigger_id, os.path.join("/in", "new.txt"))])
+        self.folders["/in"] = OSError("gone again")
+        with self.assertLogs("ryos.trigger_runner", "WARNING") as logs:
+            self.sweep(5)
+        self.assertEqual(len(logs.output), 1)
+
+    def test_any_failure_to_list_leaves_the_trigger_working(self):
+        self.trigger()
+        self.folders["/in"] = ValueError("embedded null character")
+        with self.assertLogs("ryos.trigger_runner", "WARNING"):
+            self.sweep(3)
+        self.folders["/in"] = {}
+        self.sweep(2)
+        self.drop("a.txt")
+        self.assertEqual(self.sweep(10), 1)
+
+    def test_a_used_up_file_is_not_tried_again(self):
+        self.trigger()
+        self.sweep(2)
+        self.drop("a.txt")
+        self.sweep(20)
+        self.assertEqual(self.files(), ["a.txt"])
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[6], 1)
+
+    def test_a_missing_target_disables(self):
+        self.trigger()
+        self.found = False
+        self.sweep(2)
+        self.drop("a.txt")
+        with self.assertLogs("ryos.trigger_runner", "WARNING"):
+            self.assertEqual(self.sweep(10), 0)
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[6], 0)
+
+    def test_another_folder_starts_from_what_it_holds(self):
+        trigger_id = self.trigger()
+        self.sweep(3)
+        self.folders["/other"] = {"old.txt": (1, 1)}
+        self.db.update_trigger(trigger_id, folder="/other", rule=SKIP, enabled=True)
+        self.assertEqual(self.sweep(10), 0)
+        self.drop("new.txt", folder="/other")
+        self.sweep(10)
+        self.assertEqual(self.launched, [(trigger_id, os.path.join("/other", "new.txt"))])
+
+    def test_enabling_again_starts_from_what_is_there(self):
+        trigger_id = self.trigger()
+        self.sweep(3)
+        self.db.set_trigger_enabled(trigger_id, False)
+        self.sweep()
+        self.drop("meanwhile.txt")
+        self.db.set_trigger_enabled(trigger_id, True)
+        self.assertEqual(self.sweep(10), 0)
+
+    def test_a_late_listing_of_the_folder_before_is_ignored(self):
+        work = []
+        self.runner = self.make_runner(start=work.append)
+        trigger_id = self.trigger()
+        self.sweep()
+        late = work.pop()
+        self.folders["/other"] = {"old.txt": (1, 1)}
+        self.db.update_trigger(trigger_id, folder="/other", rule=SKIP, enabled=True)
+        self.sweep()
+        late()
+        for _ in range(10):
+            self.assertEqual(self.sweep(), 0)
+            if work:
+                work.pop()()
+        self.assertEqual(self.launched, [])
+
+    def test_one_slow_folder_holds_up_no_other(self):
+        work = []
+        other = self.db.add("o", "/x/o.py", "", "", "")
+        self.folders["/slow"] = {}
+
+        def start(fn):
+            before = len(self.listed)
+            fn()
+            if self.listed[before] == "/slow":
+                work.append(self.runner._results.queue.pop())
+
+        self.runner = self.make_runner(start=start)
+        self.trigger("/slow")
+        fine = self.trigger(script_id=other)
+        self.sweep(3)
+        self.drop("a.txt")
+        self.sweep(10)
+        self.assertEqual(self.listed.count("/slow"), 1)
+        self.assertEqual(self.launched, [(fine, os.path.join("/in", "a.txt"))])
+        self.runner._results.put(work.pop())
+        self.sweep()
+        self.assertEqual(self.listed.count("/slow"), 2)
+
+    def test_the_real_lister(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "a.txt").write_bytes(b"12345")
+            (folder / "b.txt").write_bytes(b"1")
+            (folder / "c.crdownload").write_bytes(b"1")
+            (folder / "sub").mkdir()
+            (folder / "sub" / "deep.txt").write_bytes(b"1")
+            found = trigger_runner.list_folder(tmp, frozenset({"a.txt"}))
+            stamp = (folder / "a.txt").stat().st_mtime_ns
+        self.assertEqual(sorted(found), ["a.txt", "b.txt"])
+        self.assertEqual(found["a.txt"], Seen(5, stamp, True))
+        self.assertFalse(found["b.txt"].free)
+        with self.assertRaises(OSError):
+            trigger_runner.list_folder(tmp, frozenset())
+
+    def test_the_real_lister_says_what_it_cannot_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("gone.txt", "denied.txt", "locked.txt"):
+                (Path(tmp) / name).write_bytes(b"1")
+            real_stat = os.stat
+
+            def stat(path, *args, **kw):
+                name = os.path.basename(path)
+                if name in ("gone.txt", "denied.txt"):
+                    raise (FileNotFoundError if name == "gone.txt" else PermissionError)(name)
+                return real_stat(path, *args, **kw)
+
+            with mock.patch.object(trigger_runner.os, "stat", stat), \
+                    mock.patch.object(trigger_runner, "open", create=True,
+                                      side_effect=PermissionError("in use")):
+                found = trigger_runner.list_folder(tmp, frozenset({"locked.txt"}))
+        self.assertEqual(sorted(found), ["denied.txt", "locked.txt"])
+        self.assertIsNone(found["denied.txt"])
+        self.assertFalse(found["locked.txt"].free)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses a file in use")
+    def test_the_real_lister_sees_a_file_held_open_as_it_is_now(self):
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                       wintypes.HANDLE]
+        kernel.WriteFile.argtypes = [wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+                                     ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        generic_write, create_new, normal = 0x40000000, 1, 0x80
+        with tempfile.TemporaryDirectory() as tmp:
+            handle = kernel.CreateFileW(str(Path(tmp) / "a.bin"), generic_write, 0, None,
+                                        create_new, normal, None)
+            self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+            try:
+                written = wintypes.DWORD()
+                self.assertTrue(kernel.WriteFile(handle, b"x" * 9, 9,
+                                                 ctypes.byref(written), None))
+                held = trigger_runner.list_folder(tmp, frozenset({"a.bin"}))["a.bin"]
+            finally:
+                kernel.CloseHandle(handle)
+            after = trigger_runner.list_folder(tmp, frozenset({"a.bin"}))["a.bin"]
+        self.assertEqual((held.size, held.free), (9, False))
+        self.assertEqual((after.size, after.free), (9, True))
+
+
+class TestTriggeredRuns(unittest.TestCase):
+    """What a triggered run is given, and what it is recorded as."""
+
+    FILE = os.path.join("C:", "in", "a b.txt")
+
+    def setUp(self):
+        from ryos.db import SOURCE_TRIGGER
+        self.source = SOURCE_TRIGGER
+        self.tmp = Path(tempfile.mkdtemp())
+        self.db = ScriptDB(self.tmp / "t.db")
+        self.base = self.tmp / "base"
+        self.base.mkdir()
+        self.db.create_group("G", base_dir=str(self.base))
+        self.path = str(self.tmp / "s.py")
+        Path(self.path).write_text("pass\n", encoding="utf-8")
+        self.launched = []
+        self.outcomes = []
+        self.statuses = []
+        self.output = []
+        self.host = self.make_host()
+
+    def make_host(self, **kw):
+        launched, outcomes = self.launched, self.outcomes
+
+        class Host(jobhost.JobHost):
+            def _launch(self, job, spec, name, script_id, step_token=None):
+                launched.append(spec)
+                status = outcomes.pop(0) if outcomes else "ok"
+                self.queue.put(("done_tag", job.job_id, script_id, status, "ok", "",
+                                step_token))
+
+        return Host(self.db, {"max_parallel_jobs": 1}, call_later=lambda s, fn: None,
+                    on_status=self.statuses.append, base_notes=True,
+                    on_output=lambda tab, text, *rest: self.output.append(text), **kw)
+
+    def script(self, name="s", **kw):
+        return self.db.add(name, self.path, "", "python", "G", **kw)
+
+    def pipeline(self, *scripts):
+        pid = self.db.create_pipeline("P", "G")
+        return pid, [self.db.add_pipeline_step(pid, sid) for sid in scripts]
+
+    def fire(self, *, file=None, **target):
+        kind = "pipeline" if "pipeline_id" in target else "script"
+        self.db.add_trigger(kind, folder=str(self.tmp), enabled=True, **target)
+        row = self.db.get_trigger(**target)
+        found = self.host._launch_item(row, self.source, "Triggered", file or self.FILE)
+        self.host.pump()
+        return found
+
+    def given(self):
+        return [{name: value for name, value in (spec.env or {}).items()
+                 if name.upper() == "RYOS_TRIGGER_FILE"} for spec in self.launched]
+
+    def sources(self, **where):
+        return [(row[3], row[10]) for row in self.db.list_runs(**where)]
+
+    def test_a_script_gets_the_file(self):
+        sid = self.script()
+        self.assertTrue(self.fire(script_id=sid))
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": self.FILE}])
+        self.assertEqual(self.sources(script_id=sid), [("script", "trigger")])
+
+    def test_every_step_of_a_pipeline_gets_the_file(self):
+        pid, _steps = self.pipeline(self.script("one"), self.script("two"))
+        self.assertTrue(self.fire(pipeline_id=pid))
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": self.FILE}] * 2)
+        self.assertIn(("pipeline", "trigger"), self.sources(pipeline_id=pid))
+
+    def test_a_retry_gets_the_file(self):
+        pid, (step,) = self.pipeline(self.script())
+        self.db.set_step_policy(step, retries=1)
+        self.outcomes[:] = ["error", "ok"]
+        self.fire(pipeline_id=pid)
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": self.FILE}] * 2)
+
+    def test_the_file_wins_over_what_is_configured(self):
+        sid = self.script(env_vars='{"Ryos_Trigger_File": "own", "OWN": "kept"}')
+        pid, _steps = self.pipeline(sid)
+        self.db.set_pipeline_params(pid, [("ryos_trigger_file", "parameter"), ("P", "1")])
+        with mock.patch.dict(os.environ, {"RYOS_TRIGGER_FILE": "inherited"}):
+            self.fire(script_id=sid)
+            self.fire(pipeline_id=pid)
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": self.FILE}] * 2)
+        self.assertEqual([spec.env["OWN"] for spec in self.launched], ["kept", "kept"])
+        self.assertEqual(self.launched[1].env["P"], "1")
+
+    def test_a_secret_of_that_name_wins(self):
+        sid = self.script()
+        store = MemoryStore()
+        credentials.set_secret(self.db, store, sid, "RYOS_TRIGGER_FILE", "the secret")
+        self.host = self.make_host(secrets=store)
+        self.fire(script_id=sid)
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": "the secret"}])
+
+    def manual(self, sid, pid):
+        self.host.run_script(sid, "s", self.path, "", "python")
+        self.host.pump()
+        self.host.run_pipeline(pid, "P", active_group="G")
+        self.host.pump()
+
+    def test_a_manual_run_never_inherits_a_file(self):
+        sid = self.script()
+        pid, _steps = self.pipeline(sid)
+        with mock.patch.dict(os.environ, {"RYOS_TRIGGER_FILE": "inherited", "STAYS": "1"}):
+            self.manual(sid, pid)
+        self.assertEqual(self.given(), [{}, {}])
+        self.assertEqual([spec.env["STAYS"] for spec in self.launched], ["1", "1"])
+
+    def test_a_manual_run_with_nothing_to_remove_inherits_as_before(self):
+        sid = self.script()
+        pid, _steps = self.pipeline(sid)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("RYOS_TRIGGER_FILE", None)
+            self.manual(sid, pid)
+        self.assertEqual([spec.env for spec in self.launched], [None, None])
+
+    def test_a_configured_value_reaches_a_manual_run(self):
+        sid = self.script(env_vars='{"RYOS_TRIGGER_FILE": "sample.txt"}')
+        pid, _steps = self.pipeline(sid)
+        with mock.patch.dict(os.environ, {"RYOS_TRIGGER_FILE": "inherited"}):
+            self.manual(sid, pid)
+        self.assertEqual(self.given(), [{"RYOS_TRIGGER_FILE": "sample.txt"}] * 2)
+
+    def test_an_outside_script_gets_no_note(self):
+        sid = self.script()
+        self.fire(script_id=sid)
+        self.assertFalse([text for text in self.output if "Note:" in text])
+        self.manual(sid, self.pipeline(sid)[0])
+        self.assertTrue([text for text in self.output if "Note:" in text])
+
+    def test_a_refusal_goes_to_the_status_line(self):
+        sid = self.script()
+        os.remove(self.path)
+        self.assertTrue(self.fire(script_id=sid))
+        self.assertEqual(self.statuses, ["Triggered run refused: File Not Found"])
+        self.assertEqual(self.launched, [])
+
+    def test_a_missing_item_is_told_apart(self):
+        sid = self.script()
+        self.db.add_trigger("script", script_id=sid, folder="/in")
+        row = self.db.get_trigger(script_id=sid)
+        self.db.delete(sid)
+        self.assertFalse(self.host._launch_item(row, self.source, "Triggered", self.FILE))
+
+    def test_the_host_sweeps_one_run_at_a_time(self):
+        now = [0.0]
+        files = {}
+        runner = trigger_runner.TriggerRunner(
+            self.db, clock=lambda: now[0], start=lambda fn: fn(),
+            lister=lambda folder, probe: {n: Seen(1, 1, True) for n in files.get(folder, ())})
+        self.host = self.make_host(triggers=runner)
+        first, second = self.script("one"), self.script("two")
+        self.db.add_trigger("script", script_id=first, folder="/one", enabled=True)
+        self.db.add_trigger("script", script_id=second, folder="/two", enabled=True)
+
+        def sweep():
+            now[0] += 2
+            return self.host.sweep_triggers()
+
+        sweep()
+        sweep()
+        files.update({"/one": ["a.txt"], "/two": ["b.txt"]})
+        self.assertEqual([sweep() for _ in range(8)].count(1), 1)
+        self.assertEqual(len(self.launched), 1)
+        self.host.pump()
+        self.assertEqual(self.sources(script_id=first), [("script", "trigger")])
+        self.assertEqual(self.sources(script_id=second), [])
+
+    def test_a_host_lists_nothing_until_it_is_swept(self):
+        self.db.add_trigger("script", script_id=self.script(), folder=str(self.tmp),
+                            enabled=True)
+        with mock.patch.object(trigger_runner.threading, "Thread") as thread:
+            host = self.make_host()
+            host.run_due_schedules()
+            host.pump()
+            thread.assert_not_called()
+            host.sweep_triggers()
+            thread.assert_called_once()
+
+
+class TestTriggerStorage(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.db = ScriptDB(self.tmp / "t.db")
+        self.db.create_group("G")
+        self.db.create_group("H")
+        self.sid = self.db.add("s", "/s.py", "", "", "G")
+        self.pid = self.db.create_pipeline("P", "G")
+        self.db.add_pipeline_step(self.pid, self.sid)
+        self.away = self.db.add("away", "/away.py", "", "", "H")
+        self.on_script = self.db.add_trigger("script", script_id=self.sid, folder="/in",
+                                             rule=QUEUE_ONE, enabled=True)
+        self.on_pipeline = self.db.add_trigger("pipeline", pipeline_id=self.pid, folder="/p")
+        self.on_away = self.db.add_trigger("script", script_id=self.away, folder="/a")
+
+    def left(self):
+        return [row[0] for row in self.db.list_triggers()]
+
+    def test_a_trigger_is_as_it_was_after_a_restart(self):
+        rows = ScriptDB(self.tmp / "t.db").list_triggers()
+        self.assertEqual([row[:7] for row in rows], [
+            (self.on_script, "script", self.sid, None, "/in", "queue", 1),
+            (self.on_pipeline, "pipeline", None, self.pid, "/p", "skip", 0),
+            (self.on_away, "script", self.away, None, "/a", "skip", 0)])
+
+    def test_finding_changing_and_removing_one(self):
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[0], self.on_script)
+        self.assertEqual(self.db.get_trigger(pipeline_id=self.pid)[0], self.on_pipeline)
+        self.assertIsNone(self.db.get_trigger(script_id=999))
+        self.assertEqual([row[0] for row in self.db.list_triggers(enabled_only=True)],
+                         [self.on_script])
+        self.db.update_trigger(self.on_script, folder="/new", rule=SKIP, enabled=False)
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[4:7], ("/new", "skip", 0))
+        self.db.set_trigger_enabled(self.on_script, True)
+        self.assertEqual(self.db.get_trigger(script_id=self.sid)[6], 1)
+        self.db.delete_trigger(self.on_script)
+        self.assertEqual(self.left(), [self.on_pipeline, self.on_away])
+
+    def test_the_migration_adds_an_empty_table_and_is_safe_twice(self):
+        from contextlib import closing
+        from ryos.db import _migrate_triggers
+        with closing(sqlite3.connect(":memory:")) as conn:
+            _migrate_triggers(conn)
+            _migrate_triggers(conn)
+            self.assertEqual([r[1] for r in conn.execute("PRAGMA table_info(triggers)")],
+                             ["id", "kind", "script_id", "pipeline_id", "folder", "rule",
+                              "enabled", "created_at"])
+            self.assertEqual(conn.execute("SELECT * FROM triggers").fetchall(), [])
+
+    def test_every_fixture_upgrades_with_no_triggers(self):
+        fixtures = sorted(FIXTURE_DBS.glob("*.db"))
+        self.assertTrue(fixtures)
+        for fixture in fixtures:
+            with self.subTest(fixture=fixture.name):
+                copy = self.tmp / fixture.name
+                shutil.copyfile(fixture, copy)
+                self.assertEqual(ScriptDB(copy).list_triggers(), [])
+                self.assertEqual(_user_version(copy), SCHEMA_VERSION)
+
+    def test_deleting_takes_the_trigger(self):
+        for how, delete, left in (
+                ("delete", lambda: self.db.delete(self.sid), [self.on_pipeline, self.on_away]),
+                ("delete_pipeline", lambda: self.db.delete_pipeline(self.pid), [self.on_away]),
+                ("delete_many", lambda: self.db.delete_many([self.away]), [])):
+            with self.subTest(how=how):
+                delete()
+                self.assertEqual(self.left(), left)
+
+    def test_deleting_every_script_keeps_the_pipeline_triggers(self):
+        self.db.delete_all()
+        self.assertEqual(self.left(), [self.on_pipeline])
+
+    def test_a_replace_takes_only_the_imported_groups_triggers(self):
+        path = str(self.tmp / "g.json")
+        self.db.export_to_file(path, group_name="G")
+        self.assertNotIn("trigger_id", Path(path).read_text(encoding="utf-8"))
+        self.assertNotIn("/in", Path(path).read_text(encoding="utf-8"))
+        self.db.import_from_file(path, replace=True)
+        self.assertEqual(self.left(), [self.on_away])
+
+    def test_copies_leave_the_trigger_with_the_original(self):
+        everything = self.left()
+        for kind, item in ((cardmenu.SCRIPT, self.sid), (cardmenu.PIPELINE, self.pid)):
+            cardmenu.clone(self.db, kind, item)
+            cardmenu.copy_to_group(self.db, kind, item, "H")
+        self.db.clone_group("G", "G copy")
+        self.assertEqual(self.left(), everything)
